@@ -112,10 +112,6 @@ by number or by section as the reason, because the citation becomes wrong when
 the docs change. A bare pointer to the design docs is allowed only in the doc
 comment of an `internal` package.
 
-**Treat the urge to write a reason as a gap.** If a comment needs a reason to
-make sense, the design docs do not record that decision. Tell the user, and
-offer to write the design doc. Do not write the reason in the comment.
-
 **Anything that is only true relative to an earlier state of the code belongs in
 the commit message.** What the code did before, what was tried, which
 alternative lost, and how the change was arrived at do not go in the source. The

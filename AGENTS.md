@@ -23,8 +23,9 @@ They run a final adversarial review of an ADR in `docs/adr/`.
 
 ## Design docs
 
-`docs/adr/` holds the design docs of this repo. Each design decision and its
-reasons go in an ADR there.
+`docs/adr/` holds the design docs of this repo. Each significant architectural
+decision and its reasons go in an ADR there. A local choice, such as which data
+structure to use, does not need an ADR.
 
 ## Project overview
 

@@ -23,7 +23,7 @@ Return **only** the commit message text in this structure:
 
 - Subject line (required)
 - Blank line
-- Body (optional, but required if the change is not self-explanatory)
+- Body (Procedure step 4 says when it is required)
 - Optional footer lines for issue references
 
 ## Rules (must follow)
@@ -35,10 +35,11 @@ Return **only** the commit message text in this structure:
 5. Use the imperative mood (“Add…”, “Fix…”, “Remove…”). The subject
    must complete “If applied, this commit will <subject>” (cbea.ms rule 5).
 6. Wrap body text at 72 characters.
-7. Body should explain **what and why**, not how.
-8. Body defaults to one short paragraph, 2–4 sentences. A second
-   paragraph is rare and must earn its place — it is not a default slot
-   to fill.
+7. Body states the problem the change solves and how the change fixes
+   it. Describe the fix by its effect, not by the diff's mechanics.
+8. Keep the body short: the problem, then the fix. Use more than one
+   paragraph only when the problem and the fix do not fit in one. Add
+   a sentence only if a reader would miss something without it.
 9. Write the body in ASD-STE100. Use the `asd-ste100` skill to write
    and check it.
 
@@ -46,27 +47,24 @@ Return **only** the commit message text in this structure:
 
 1. Identify the single primary purpose of the change.
 2. Draft 2–3 candidate subject lines and choose the best.
-3. Write the subject as an imperative that names what the commit
-   does to the code, not what the code does when it runs. The verb
-   must act on the code: for example “Add”, “Remove”, “Change”,
-   “Make”, “Move”, “Rename”, “Restore”, or “Fix”. The rule 5 test
-   does not find this error, because “this commit will reuse zstd
-   encoders” is grammatical. For a bug fix, name the fix.
-4. Include a body if rationale or behavior change needs explanation.
+3. Make the object of the subject verb a part that the diff edits: a
+   file, function, type, rule, target, or setting. The verb acts on
+   that part, for example “Add”, “Remove”, “Change”, “Move”,
+   “Rename”, “Restore”, or “Fix”: “Add the race detector to the test
+   target”, not “Run tests with the race detector”. For a bug fix,
+   name the fix.
+4. Write a body unless the subject alone tells the reader the problem
+   and the fix.
 5. Add issue references only if explicitly present in context.
 
 ## Writing the body (what belongs there)
 
-- Write for a reader running `git blame` years from now. Assume they have
-  the diff and the code — but not the plan doc, the ticket, or your memory
-  of today. A commit is immutable history: it's read as "what this was and
-  where it was headed," so that orientation is worth giving.
+- The body is not a full description of the change. If a design doc
+  covers the change, name the doc. Do not repeat its content.
 - State the change's effect and role at an altitude the diff doesn't already
   show. The diff is the _how_; don't re-narrate the mechanics.
 - Don't repeat what the code documents itself — a doc comment, README, or
   type. If it already lives in the tree, the body shouldn't echo it.
-- Record what the diff _can't_ reveal: deliberate omissions (why there's no
-  X), non-obvious trade-offs, the decision behind the shape.
 - Several changes landing in one commit don't each need their own sentence —
   name what ties them together once, rather than explaining each one in
   turn. One unifying sentence beats a roll call of the files touched.
@@ -82,16 +80,18 @@ Return **only** the commit message text in this structure:
 - Subject starts lowercase → fix
 - Subject ends with “.” → remove
 - Subject is past tense → convert to imperative
-- Subject verb is an action that the code does when it runs (e.g.
-  “Reuse”, “Cache”, “Skip”, “Keep”) → rewrite with a verb that acts
-  on the code, and name the changed part: “Change zstd packer to
-  reuse encoders”
+- Object of the subject verb is not a part that the diff edits (e.g.
+  “Reuse encoders”, “Require two reviewers”) →
+  rewrite as “<verb> <part> to <effect>”
 - Commit fixes a bug or brings back lost behavior, but the subject
   states that behavior as if it always held (e.g. “Keep X”) → name
   the fix: “Restore X” only if the context shows an earlier commit
   had X; otherwise “Fix …”. Applies to the subject only.
 - Subject > 72 chars → shorten
 - Body lines > 72 chars → reflow
+- Body states the problem but not the fix, or the fix but not the
+  problem → add the missing part. The subject alone does not count
+  as the fix.
 - Body fails an `asd-ste100` check → rewrite
 - Body focuses on implementation detail instead of intent → rewrite
 - Body restates the diff's mechanics → raise altitude to effect/intent
@@ -106,8 +106,8 @@ Bug fix ("Keep file order in the decoder output" hides the fix):
 
 Restore file order in the decoder output
 
-Behavior change ("Reuse zstd encoders across blocks" names what the
-code does, not what the commit does):
+Behavior change (in "Reuse zstd encoders across blocks", the object
+of the verb is not a part that the diff edits):
 
 Change zstd packer to reuse encoders
 
@@ -119,20 +119,17 @@ With body:
 
 Add typed failures for session open commands
 
-Return explicit failure variants. Do not throw exceptions. This lets
-the caller handle authorization errors and invariant violations in a
-deterministic way.
+The session open commands threw an exception for each failure. The
+caller could not tell an authorization error from an invariant
+violation. The commands now return a typed failure for each case.
 
 Multi-part:
 
 Refactor motion numbering input into segmented control
 
-Split the field into three parts: the year, the type code, and the
-sequence number. This makes the field match the UI specification. This
-also prevents invalid partial values.
-
-- Preserve existing styling
-- Keep validation localized to the control
+The motion number was one text field. It did not match the UI
+specification, and it accepted invalid partial values. The field now
+has three parts: the year, the type code, and the sequence number.
 
 ## Do not
 
