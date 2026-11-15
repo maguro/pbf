@@ -34,8 +34,8 @@ Return **only** the commit message text in this structure:
    The subject line must not be longer than 72 characters.
 3. Capitalize the subject line.
 4. Do not end the subject with a period.
-5. Use the imperative mood (“Add…”, “Fix…”, “Remove…”). The subject
-   must complete “If applied, this commit will <subject>” (cbea.ms rule 5).
+5. Use the imperative mood. The subject must complete “If applied,
+   this commit will <subject>” (cbea.ms rule 5).
 6. Wrap the body text at 72 characters.
 7. The body must first state the problem that the change solves. It
    must then state how the change fixes the problem. Describe the fix
@@ -51,12 +51,10 @@ Return **only** the commit message text in this structure:
 
 1. Identify the single primary purpose of the change.
 2. Draft two or three candidate subject lines. Choose the best one.
-3. Make the object of the subject verb a part that the diff edits: a
-   file, function, type, rule, target, or setting. The verb acts on
-   that part. Examples of such verbs are “Add”, “Remove”, “Change”,
-   “Move”, “Rename”, “Restore”, and “Fix”. Write “Add the race detector
-   to the test target”, not “Run tests with the race detector”. For a
-   bug fix, name the fix.
+3. Make the object of the subject verb a part that the diff edits. The
+   verb acts on that part. For example, write “Add the race detector to
+   the test target”, not “Run tests with the race detector”. For a bug
+   fix, name the fix.
 4. Write a body unless the subject alone tells the reader the problem
    and the fix.
 5. Add issue references only if the context explicitly contains them.
@@ -88,14 +86,12 @@ Return **only** the commit message text in this structure:
 - Subject starts lowercase → fix
 - Subject ends with “.” → remove
 - Subject is past tense → convert to imperative
-- Object of the subject verb is not a part that the diff edits (e.g.
-  “Reuse encoders”, “Require two reviewers”) →
+- Object of the subject verb is not a part that the diff edits →
   rewrite as “<verb> <part> to <effect>”
 - Commit fixes a bug or brings back lost behavior, but the subject
-  states that behavior as if it always held (e.g. “Keep X”) → name
-  the fix. Use “Restore X” only if the context shows that an earlier
-  commit had X. Otherwise, use “Fix …”. This check applies to the
-  subject only.
+  states that behavior as if it always held → name the fix. Use
+  “Restore X” only if the context shows that an earlier commit had X.
+  Otherwise, use “Fix …”. This check applies to the subject only.
 - Subject > 72 chars → shorten
 - Body lines > 72 chars → reflow
 - Body states the problem but not the fix, or the fix but not the
