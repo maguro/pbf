@@ -1,6 +1,6 @@
 module m4o.io/pbf/v2
 
-go 1.25.0
+go 1.26.0
 
 require (
 	github.com/destel/rill v0.9.0

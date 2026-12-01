@@ -32,7 +32,7 @@ structure to use, does not need an ADR.
 - Language: Go
 - Module: `m4o.io/pbf/v2`
 - Primary goals: stable PBF encoder/decoder library and `pbf` CLI
-- Preferred Go version: `1.25.x` (see `go.mod`)
+- Preferred Go version: `1.26.x` (see `go.mod`)
 - OS support: macOS, Linux, Windows
 
 ## Commands

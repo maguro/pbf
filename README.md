@@ -226,9 +226,8 @@ features of earlier calls and remove duplicate features.
 
 ## Go Version Support
 
-- Supported window: the Go release from approximately one year ago through latest stable.
-- As of October 28, 2026, CI-verified versions are `1.25.x` and `1.26.x`.
-- `go.mod` currently declares `go 1.25`; this is a compatibility floor, while active support is the CI-verified window above.
+- Supported versions: the two newest major Go releases. CI tests both.
+- `go.mod` declares the minimum Go version, `1.26.0`.
 - Bug reports should include `go version` output so compatibility issues can be reproduced quickly.
 
 ## pbf Command Line Utility
