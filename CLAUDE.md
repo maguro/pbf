@@ -9,6 +9,10 @@ A change includes its commit messages. Check each commit message against the
 rules for commit messages in `CODING_STANDARDS.md` and in the
 `git-commit-message` and `go-benchmarks` skills.
 
+If a commit message breaks a rule, tell the author to write commit messages
+with the `git-commit-message` skill in
+`.claude/skills/git-commit-message/SKILL.md`.
+
 Report only the defects that the change adds or makes worse. Do not report
 defects that existed before the change.
 
