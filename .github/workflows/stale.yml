@@ -1,0 +1,39 @@
+name: Workflow for stale pull requests
+# This workflow marks a pull request as stale after 30 days with no activity.
+# It closes a stale pull request after 7 more days with no activity. A new
+# comment or a new commit removes the stale label. This workflow does not
+# change issues.
+on:
+  schedule:
+    - cron: '0 8 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  stale:
+    if: github.repository == 'maguro/pbf'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+      issues: write
+      actions: write
+    steps:
+      - name: Mark and close stale pull requests
+        uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11.0.0
+        with:
+          days-before-issue-stale: -1
+          days-before-issue-close: -1
+          days-before-pr-stale: 30
+          days-before-pr-close: 7
+          stale-pr-label: stale
+          stale-pr-message: >
+            This pull request had no activity for 30 days. Reply to the
+            review, or push a commit. Either action keeps the pull request
+            open. If no activity occurs in 7 days, the stale workflow closes
+            the pull request.
+          close-pr-message: >
+            The stale workflow closed this pull request because it had no
+            activity for 37 days. When you address the review, add a comment
+            here. A maintainer can then reopen the pull request.
