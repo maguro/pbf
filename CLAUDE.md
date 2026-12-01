@@ -5,6 +5,10 @@
 A change review is a review of one change: a pull request, a commit, or a
 diff.
 
+A change includes its commit messages. Check each commit message against the
+rules for commit messages in `CODING_STANDARDS.md` and in the
+`git-commit-message` and `go-benchmarks` skills.
+
 Report only the defects that the change adds or makes worse. Do not report
 defects that existed before the change.
 
