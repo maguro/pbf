@@ -48,7 +48,7 @@ jobs:
           # PR from a fork could read the API key from the job.
           claude_args: |
             --allowedTools "Skill,Bash(gh issue list:*),Bash(gh issue view:*),Bash(git log:*),Bash(git diff:*)"
-            --append-system-prompt "Follow CLAUDE.md, AGENTS.md and CODING_STANDARDS.md. Where they differ from these instructions, they win. Before you post a review, call the Skill tool with asd-ste100 and check the report. Post review findings as PR comments."
+            --append-system-prompt "Follow CLAUDE.md, AGENTS.md and CODING_STANDARDS.md. Where they differ from these instructions, they win. Before you post a review, call the Skill tool with asd-ste100 and check the report. When you finish, remove the todo checklist from the comment. The comment then holds only the report. Post review findings as PR comments."
       # The action hides the output of Claude. This step shows the skills
       # that Claude can use at the start. It shows the names of the tools
       # that Claude used and of the tools that the job denied. For a denied
