@@ -15,6 +15,9 @@ import (
 	"m4o.io/pbf/v2/model"
 )
 
+// LoadHeader reads the first blob from r and decodes it as the PBF header.
+// LoadHeader returns an error if LoadHeader cannot read, uncompress, or
+// unmarshal the blob.
 func LoadHeader(r io.Reader) (model.Header, error) {
 	buf := core.NewPooledBuffer()
 	defer buf.Close()

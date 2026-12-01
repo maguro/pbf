@@ -7,6 +7,7 @@ import (
 	"fmt"
 )
 
+// These constants are the limits of latitude and longitude.
 const (
 	MaxLat Degrees = 90.0
 	MaxLon Degrees = 180.0
@@ -45,6 +46,8 @@ func (b *BoundingBox) Contains(lat, lon Degrees) bool {
 	return b.Left <= lon && lon <= b.Right && b.Bottom <= lat && lat <= b.Top
 }
 
+// ExpandWithLatLng makes b the smallest box that contains b and the point at
+// lat and lon.
 func (b *BoundingBox) ExpandWithLatLng(lat, lon Degrees) {
 	if b.Top < lat {
 		b.Top = lat
@@ -63,6 +66,7 @@ func (b *BoundingBox) ExpandWithLatLng(lat, lon Degrees) {
 	}
 }
 
+// ExpandWithBoundingBox makes b the smallest box that contains b and bbox.
 func (b *BoundingBox) ExpandWithBoundingBox(bbox *BoundingBox) {
 	if b.Top < bbox.Top {
 		b.Top = bbox.Top

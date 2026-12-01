@@ -19,6 +19,8 @@ import (
 	"m4o.io/pbf/v2/internal/pb"
 )
 
+// ErrUnknownCompressionType is returned when a blob has a type of data that
+// the decoder cannot uncompress.
 var ErrUnknownCompressionType = errors.New("unknown blob compression type")
 
 // zstdDecoders holds idle zstd decoders. A decoder keeps its history buffer

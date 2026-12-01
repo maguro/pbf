@@ -47,6 +47,11 @@ func Coalesce(in <-chan []model.Entity, size int) <-chan rill.Try[[]model.Entity
 	return out
 }
 
+// ExtractBoundingBoxes sends each batch from in to out without a change. For
+// each batch, ExtractBoundingBoxes then sends to bboxes the bounding box of the
+// nodes in that batch. If a batch has no nodes, the bounding box is the one that
+// model.InitialBoundingBox returns. The caller must read from out and bboxes.
+// ExtractBoundingBoxes closes out and bboxes after in closes.
 func ExtractBoundingBoxes(
 	in <-chan rill.Try[[]model.Entity],
 ) (
@@ -78,10 +83,15 @@ func ExtractBoundingBoxes(
 	return ech, bch
 }
 
+// EncodeBatch converts batch to a primitive block. The error is always nil.
 func EncodeBatch(batch []model.Entity) (*pb.PrimitiveBlock, error) {
 	return newBlockContext(batch).extractPrimitiveBlock(), nil
 }
 
+// SavePacked writes each packed blob from ch to w, with a blob header. SavePacked
+// sends one status to the returned channel for each blob. The status holds the error
+// from ch or from the write. SavePacked closes the returned channel after ch
+// closes.
 func SavePacked(w io.Writer, ch <-chan rill.Try[[]byte]) <-chan rill.Try[struct{}] {
 	out := make(chan rill.Try[struct{}])
 
@@ -96,6 +106,8 @@ func SavePacked(w io.Writer, ch <-chan rill.Try[[]byte]) <-chan rill.Try[struct{
 	return out
 }
 
+// GenerateBatchPacker returns a function that marshals a primitive block and
+// compresses it with c.
 func GenerateBatchPacker(c BlobCompression) func(block *pb.PrimitiveBlock) ([]byte, error) {
 	return func(block *pb.PrimitiveBlock) ([]byte, error) {
 		return Pack(block, c)

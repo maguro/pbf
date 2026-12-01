@@ -25,11 +25,13 @@ var zstdEncoders = sync.Pool{
 	},
 }
 
+// ZstdPacker compresses the data of a blob with Zstandard.
 type ZstdPacker struct {
 	w   *zstd.Encoder
 	buf bytes.Buffer
 }
 
+// NewZstdPacker returns an empty ZstdPacker.
 func NewZstdPacker() *ZstdPacker {
 	p := ZstdPacker{}
 
@@ -57,6 +59,8 @@ func (p *ZstdPacker) Close() error {
 	return err
 }
 
+// SaveTo puts the packed data in the ZstdData field of blob. Call SaveTo only
+// after Close.
 func (p *ZstdPacker) SaveTo(blob *pb.Blob) {
 	blob.Data = &pb.Blob_ZstdData{ZstdData: p.buf.Bytes()}
 }

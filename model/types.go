@@ -64,6 +64,8 @@ func (d Degrees) String() string {
 	return fmt.Sprintf("%s%d\u00B0 %d' %s\"", sign, degrees, minutes, ftoa(seconds))
 }
 
+// MarshalJSON encodes d as a JSON number in decimal degrees, with a maximum of
+// six decimal places. MarshalJSON removes the trailing zeros.
 func (d Degrees) MarshalJSON() ([]byte, error) {
 	return []byte(ftoa(float64(d))), nil
 }

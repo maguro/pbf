@@ -13,6 +13,8 @@ import (
 	"m4o.io/pbf/v2/model"
 )
 
+// SaveHeader writes hdr to w as an OSMHeader blob, compressed with compression.
+// hdr.BoundingBox must not be nil.
 func SaveHeader(w io.Writer, hdr *model.Header, compression BlobCompression) error {
 	bbox := hdr.BoundingBox
 	hb := &pb.HeaderBlock{

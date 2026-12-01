@@ -18,6 +18,10 @@ import (
 	"m4o.io/pbf/v2/model"
 )
 
+// The encoder writes DateGranularityMs, Granularity, LatOffset, and LonOffset
+// in each primitive block. Granularity, LatOffset, and LonOffset are in
+// nanodegrees. DateGranularityMs is in
+// milliseconds.
 const (
 	DateGranularityMs = 1000
 	Granularity       = 100
@@ -30,6 +34,8 @@ const (
 	EntityLimit = 8000
 )
 
+// SaveBlock writes the blob in bb to w as an OSMData blob, with a blob header.
+// If bb holds an error, SaveBlock writes nothing and returns that error.
 func SaveBlock(w io.Writer, bb rill.Try[[]byte]) error {
 	if bb.Error != nil {
 		return bb.Error

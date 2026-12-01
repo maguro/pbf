@@ -10,6 +10,7 @@ import (
 	"m4o.io/pbf/v2/internal/pb"
 )
 
+// RawPacker keeps the data of a blob with no compression.
 type RawPacker struct {
 	*base
 	buf bytes.Buffer
@@ -23,6 +24,7 @@ func (w nopCloserWriter) Close() error {
 	return nil
 }
 
+// NewRawPacker returns an empty RawPacker.
 func NewRawPacker() *RawPacker {
 	p := RawPacker{}
 	p.base = newBasePacker(nopCloserWriter{&p.buf})
@@ -30,6 +32,8 @@ func NewRawPacker() *RawPacker {
 	return &p
 }
 
+// SaveTo puts the packed data in the Raw field of blob. Call SaveTo only
+// after Close.
 func (rp *RawPacker) SaveTo(blob *pb.Blob) {
 	blob.Data = &pb.Blob_Raw{Raw: rp.buf.Bytes()}
 }

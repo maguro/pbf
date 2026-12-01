@@ -15,6 +15,8 @@ import (
 )
 
 const (
+	// DefaultBlobCompression is the compression that the encoder uses when
+	// the caller does not give WithCompression.
 	DefaultBlobCompression = encoder.ZLIB
 
 	tempFileName = "entities.pbf"
