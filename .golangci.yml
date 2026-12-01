@@ -94,6 +94,7 @@ linters:
       rules:
         - name: context-as-argument
         - name: error-strings
+        - name: exported
         - name: indent-error-flow
         - name: receiver-naming
     mnd:
@@ -110,7 +111,6 @@ linters:
   exclusions:
     generated: lax
     presets:
-      - comments
       - common-false-positives
       - legacy
       - std-error-handling
