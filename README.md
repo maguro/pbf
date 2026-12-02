@@ -142,8 +142,7 @@ if errors.Is(err, pbf.ErrUnsupportedRequiredFeature) {
 
 ```go
 d, err := pbf.NewDecoder(context.Background(), f,
-	pbf.WithNCpus(4),           // decoding workers, default pbf.DefaultNCpu()
-	pbf.WithProtoBatchSize(32), // blobs per decoding batch, default pbf.DefaultBatchSize
+	pbf.WithNCpus(4), // decoding workers, default pbf.DefaultNCpu()
 )
 ```
 

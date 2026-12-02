@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"time"
 
 	"github.com/destel/rill"
 
@@ -54,9 +53,7 @@ func NewDecoder(ctx context.Context, r io.Reader, opts ...DecoderOption) (*Decod
 
 	blobs := rill.FromSeq2(decoder.GenerateBlobReader(ctx, r))
 
-	batches := rill.Batch(blobs, cfg.protoBatchSize, time.Second)
-
-	entities := rill.OrderedFlatMap(batches, int(cfg.nCPU), decoder.DecodeBatch)
+	entities := rill.OrderedMap(blobs, int(cfg.nCPU), decoder.DecodeBlob)
 
 	d.Entities = entities
 

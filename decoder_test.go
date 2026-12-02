@@ -98,7 +98,7 @@ func TestDecoderKeepsFileOrder(t *testing.T) {
 
 	enc.Close()
 
-	dec, err := NewDecoder(context.Background(), bytes.NewReader(encoded.Bytes()), WithNCpus(4), WithProtoBatchSize(1))
+	dec, err := NewDecoder(context.Background(), bytes.NewReader(encoded.Bytes()), WithNCpus(4))
 	require.NoError(t, err)
 
 	defer dec.Close()

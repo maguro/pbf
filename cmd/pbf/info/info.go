@@ -43,7 +43,6 @@ func init() { //nolint:gochecknoinits // Cobra adds a subcommand at package load
 	flags.BoolP("extended", "e", false, "provide extended information (scans entire file)")
 	flags.BoolP("json", "j", false, "format information in JSON")
 	flags.Uint32P("buffer-length", "b", pbf.DefaultBufferSize, "buffer size for protobuf un-marshaling")
-	flags.Uint32P("unprocessed-batch-size", "u", pbf.DefaultBatchSize, "batch size for unprocessed blobs")
 	flags.Uint16P("cpu", "c", pbf.DefaultNCpu(), "number of CPUs to use for scanning")
 	flags.BoolP("silent", "s", false, "silence progress bar")
 }
@@ -82,13 +81,6 @@ var infoCmd = &cobra.Command{
 		}
 
 		opts = append(opts, pbf.WithNCpus(ncpu))
-
-		batchSize, err := flags.GetUint32("unprocessed-batch-size")
-		if err != nil {
-			log.Fatal(err)
-		}
-
-		opts = append(opts, pbf.WithProtoBatchSize(int(batchSize)))
 
 		info := runInfo(win, extended, opts...)
 

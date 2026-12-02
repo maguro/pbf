@@ -135,7 +135,6 @@ that used `proto.Unmarshal`.
 - The decoder for the header block, the blob headers, and the blobs. This
   code still uses `proto.Unmarshal`.
 - The encoder.
-- The stage that collects blobs into batches before the workers decode them.
 - The types of package `model`.
 - Change sets. Before and after this decision, the decoder checks change
   sets but does not return them.
