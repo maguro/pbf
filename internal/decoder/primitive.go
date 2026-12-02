@@ -490,13 +490,17 @@ func (c *blockContext) decodeNode(s *scratch, b []byte) (*model.Node, error) {
 		return nil, fmt.Errorf("%s: %w", nodeSpec.name, errRequiredField)
 	}
 
-	return &model.Node{
+	n := &model.Node{
 		ID:   model.ID(id),
 		Tags: c.decodeTags(s.keys, s.vals),
-		Info: c.decodeInfo(&s.info),
 		Lat:  model.ToDegrees(c.latOffset, c.granularity, lat),
 		Lon:  model.ToDegrees(c.lonOffset, c.granularity, lon),
-	}, nil
+	}
+	if s.info.present {
+		n.SetInfo(c.decodeInfo(&s.info))
+	}
+
+	return n, nil
 }
 
 // decodeDenseNodes appends the dense nodes that the dense node fields of s
@@ -513,13 +517,15 @@ func (c *blockContext) decodeDenseNodes(s *scratch, entities []model.Entity) []m
 		lat += s.lats[i]
 		lon += s.lons[i]
 
-		entities = append(entities, &model.Node{
+		n := &model.Node{
 			ID:   model.ID(id),
 			Tags: tic.decodeTags(),
-			Info: dic.decodeInfo(i),
 			Lat:  model.ToDegrees(c.latOffset, c.granularity, lat),
 			Lon:  model.ToDegrees(c.lonOffset, c.granularity, lon),
-		})
+		}
+		n.SetInfo(dic.decodeInfo(i))
+
+		entities = append(entities, n)
 	}
 
 	return entities
@@ -577,12 +583,16 @@ func (c *blockContext) decodeWay(s *scratch, b []byte) (*model.Way, error) {
 		nodeIDs[j] = model.ID(nodeID)
 	}
 
-	return &model.Way{
+	w := &model.Way{
 		ID:      model.ID(id),
 		Tags:    c.decodeTags(s.keys, s.vals),
 		NodeIDs: nodeIDs,
-		Info:    c.decodeInfo(&s.info),
-	}, nil
+	}
+	if s.info.present {
+		w.SetInfo(c.decodeInfo(&s.info))
+	}
+
+	return w, nil
 }
 
 // decodeRelation decodes a Relation.
@@ -630,12 +640,16 @@ func (c *blockContext) decodeRelation(s *scratch, b []byte) (*model.Relation, er
 		return nil, fmt.Errorf("%s: %w", relationSpec.name, errRequiredField)
 	}
 
-	return &model.Relation{
+	r := &model.Relation{
 		ID:      model.ID(id),
 		Tags:    c.decodeTags(s.keys, s.vals),
-		Info:    c.decodeInfo(&s.info),
 		Members: c.decodeMembers(s),
-	}, nil
+	}
+	if s.info.present {
+		r.SetInfo(c.decodeInfo(&s.info))
+	}
+
+	return r, nil
 }
 
 // decodeMembers decodes the members of the relation that the relation fields
@@ -657,29 +671,31 @@ func (c *blockContext) decodeMembers(s *scratch) []model.Member {
 	return members
 }
 
-func (c *blockContext) decodeTags(keyIDs, valIDs []uint32) map[string]string {
-	tags := make(map[string]string, len(keyIDs))
+func (c *blockContext) decodeTags(keyIDs, valIDs []uint32) model.Tags {
+	if len(keyIDs) == 0 {
+		return nil
+	}
 
+	tags := make(model.Tags, len(keyIDs))
 	for i, keyID := range keyIDs {
-		tags[c.strings[keyID]] = c.strings[valIDs[i]]
+		tags[i] = model.Tag{Key: c.strings[keyID], Value: c.strings[valIDs[i]]}
 	}
 
 	return tags
 }
 
-func (c *blockContext) decodeInfo(src *info) *model.Info {
-	i := &model.Info{Visible: true}
-	if src.present {
-		i.Version = src.version
-		i.Timestamp = toTimestamp(c.dateGranularity, src.timestamp)
-		i.Changeset = src.changeset
-		i.UID = model.UID(src.uid)
+func (c *blockContext) decodeInfo(src *info) model.Info {
+	i := model.Info{
+		Version:   src.version,
+		UID:       model.UID(src.uid),
+		Timestamp: toTimestamp(c.dateGranularity, src.timestamp),
+		Changeset: src.changeset,
+		User:      c.strings[src.userSid],
+		Visible:   true,
+	}
 
-		i.User = c.strings[src.userSid]
-
-		if src.hasVisible {
-			i.Visible = src.visible
-		}
+	if src.hasVisible {
+		i.Visible = src.visible
 	}
 
 	return i
@@ -730,14 +746,14 @@ type denseInfoContext struct {
 	visibilities    []bool
 }
 
-func (dic *denseInfoContext) decodeInfo(i int) *model.Info {
+func (dic *denseInfoContext) decodeInfo(i int) model.Info {
 	dic.version += dic.versions[i]
 	dic.uid += dic.uids[i]
 	dic.timestamp += dic.timestamps[i]
 	dic.changeset += dic.changesets[i]
 	dic.userSid += dic.userSids[i]
 
-	info := &model.Info{
+	info := model.Info{
 		Version:   dic.version,
 		UID:       dic.uid,
 		Timestamp: toTimestamp(dic.dateGranularity, dic.timestamp),
@@ -760,20 +776,29 @@ type tagsContext struct {
 	keyVals []int32
 }
 
-func (tic *tagsContext) decodeTags() map[string]string {
+func (tic *tagsContext) decodeTags() model.Tags {
 	if tic.keyVals == nil {
-		return map[string]string{}
+		return nil
 	}
 
-	tags := make(map[string]string)
-	i := tic.i
+	start := tic.i
 
-	for tic.keyVals[i] > 0 {
-		tags[tic.strings[tic.keyVals[i]]] = tic.strings[tic.keyVals[i+1]]
-		i += 2
+	end, n := start, 0
+	for tic.keyVals[end] > 0 {
+		end += 2
+		n++
 	}
 
-	tic.i = i + 1
+	tic.i = end + 1
+
+	if n == 0 {
+		return nil
+	}
+
+	tags := make(model.Tags, 0, n)
+	for i := start; i < end; i += 2 {
+		tags = append(tags, model.Tag{Key: tic.strings[tic.keyVals[i]], Value: tic.strings[tic.keyVals[i+1]]})
+	}
 
 	return tags
 }

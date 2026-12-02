@@ -33,13 +33,13 @@ type Entity interface {
 	// GetID returns the ID of the entity.
 	GetID() ID
 
-	// GetTags returns the Tags of the entity. The returned map is the map
-	// of the entity, not a copy. It can be nil.
-	GetTags() map[string]string
+	// GetTags returns the Tags of the entity. The returned slice is the
+	// slice of the entity, not a copy. It is nil if the entity has no tags.
+	GetTags() Tags
 
-	// GetInfo returns the Info of the entity. It is nil if the entity has
-	// no Info.
-	GetInfo() *Info
+	// GetInfo returns the Info of the entity and true. If the entity has no
+	// Info, GetInfo returns the zero Info and false.
+	GetInfo() (Info, bool)
 }
 
 // ID is the primary key of an entity.
@@ -49,58 +49,76 @@ type ID int64
 // latitude and longitude. Each node comprises at least an id number and a
 // pair of coordinates.
 type Node struct {
-	ID   ID
-	Tags map[string]string
-	Info *Info
-	Lat  Degrees
-	Lon  Degrees
+	ID      ID
+	Tags    Tags
+	info    Info
+	hasInfo bool
+	Lat     Degrees
+	Lon     Degrees
 }
 
-var _ Entity = Node{}
+var _ Entity = (*Node)(nil)
 
 // GetID returns the ID of the node. It implements Entity.
-func (r Node) GetID() ID {
+func (r *Node) GetID() ID {
 	return r.ID
 }
 
 // GetTags returns the Tags of the node. It implements Entity.
-func (r Node) GetTags() map[string]string {
+func (r *Node) GetTags() Tags {
 	return r.Tags
 }
 
-// GetInfo returns the Info of the node. It implements Entity.
-func (r Node) GetInfo() *Info {
-	return r.Info
+// GetInfo returns the Info of the node and true. If the node has no Info,
+// GetInfo returns the zero Info and false. It implements Entity.
+func (r *Node) GetInfo() (Info, bool) {
+	return r.info, r.hasInfo
 }
 
-func (r Node) isEntity() {}
+// SetInfo sets the Info of the node. After the call, GetInfo returns info and
+// true.
+func (r *Node) SetInfo(info Info) {
+	r.info = info
+	r.hasInfo = true
+}
+
+func (r *Node) isEntity() {}
 
 // Way is an ordered list of between 2 and 2,000 nodes that define a polyline.
 type Way struct {
 	ID      ID
-	Tags    map[string]string
-	Info    *Info
+	Tags    Tags
+	info    Info
+	hasInfo bool
 	NodeIDs []ID
 }
 
-var _ Entity = Way{}
+var _ Entity = (*Way)(nil)
 
 // GetID returns the ID of the way. It implements Entity.
-func (w Way) GetID() ID {
+func (w *Way) GetID() ID {
 	return w.ID
 }
 
 // GetTags returns the Tags of the way. It implements Entity.
-func (w Way) GetTags() map[string]string {
+func (w *Way) GetTags() Tags {
 	return w.Tags
 }
 
-// GetInfo returns the Info of the way. It implements Entity.
-func (w Way) GetInfo() *Info {
-	return w.Info
+// GetInfo returns the Info of the way and true. If the way has no Info,
+// GetInfo returns the zero Info and false. It implements Entity.
+func (w *Way) GetInfo() (Info, bool) {
+	return w.info, w.hasInfo
 }
 
-func (w Way) isEntity() {}
+// SetInfo sets the Info of the way. After the call, GetInfo returns info and
+// true.
+func (w *Way) SetInfo(info Info) {
+	w.info = info
+	w.hasInfo = true
+}
+
+func (w *Way) isEntity() {}
 
 // EntityType is an enumeration of PBF entity types.
 type EntityType int32
@@ -129,26 +147,35 @@ type Member struct {
 // between two or more data entities (nodes, ways, and/or other relations).
 type Relation struct {
 	ID      ID
-	Tags    map[string]string
-	Info    *Info
+	Tags    Tags
+	info    Info
+	hasInfo bool
 	Members []Member
 }
 
-var _ Entity = Relation{}
+var _ Entity = (*Relation)(nil)
 
 // GetID returns the ID of the relation. It implements Entity.
-func (r Relation) GetID() ID {
+func (r *Relation) GetID() ID {
 	return r.ID
 }
 
 // GetTags returns the Tags of the relation. It implements Entity.
-func (r Relation) GetTags() map[string]string {
+func (r *Relation) GetTags() Tags {
 	return r.Tags
 }
 
-// GetInfo returns the Info of the relation. It implements Entity.
-func (r Relation) GetInfo() *Info {
-	return r.Info
+// GetInfo returns the Info of the relation and true. If the relation has no
+// Info, GetInfo returns the zero Info and false. It implements Entity.
+func (r *Relation) GetInfo() (Info, bool) {
+	return r.info, r.hasInfo
 }
 
-func (r Relation) isEntity() {}
+// SetInfo sets the Info of the relation. After the call, GetInfo returns
+// info and true.
+func (r *Relation) SetInfo(info Info) {
+	r.info = info
+	r.hasInfo = true
+}
+
+func (r *Relation) isEntity() {}

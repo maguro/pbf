@@ -7,7 +7,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
-	"sort"
 	"time"
 
 	"github.com/destel/rill"
@@ -83,7 +82,8 @@ func newBlockContext(entities []model.Entity) *blockContext {
 		case *model.Relation:
 			extractMemberRoles(strings, v)
 		case *model.Node:
-			strings.Add(v.GetInfo().User)
+			info, _ := v.GetInfo()
+			strings.Add(info.User)
 		}
 	}
 
@@ -168,7 +168,7 @@ func (bc *blockContext) extractDenseNodes(run []model.Entity) *pb.DenseNodes {
 		lats = append(lats, model.ToCoordinate(LatOffset, Granularity, lat))
 		lons = append(lons, model.ToCoordinate(LonOffset, Granularity, lon))
 
-		info := n.GetInfo()
+		info, _ := n.GetInfo()
 		versions = append(versions, info.Version)
 		uids = append(uids, int32(info.UID))
 		ts = append(ts, fromTimestamp(DateGranularityMs, info.Timestamp))
@@ -211,12 +211,13 @@ func (bc *blockContext) extractWays(run []model.Entity) []*pb.Way {
 		}
 
 		keyIDs, valIDs := calcTagIDs(w.Tags, bc.table)
+		wInfo, _ := w.GetInfo()
 
 		way := &pb.Way{
 			Id:   proto.Int64(int64(w.ID)),
 			Keys: keyIDs,
 			Vals: valIDs,
-			Info: toInfoPb(w.Info, bc.table),
+			Info: toInfoPb(wInfo, bc.table),
 			Refs: calcDeltas(refs),
 		}
 
@@ -233,6 +234,7 @@ func (bc *blockContext) extractRelations(run []model.Entity) []*pb.Relation {
 		r := e.(*model.Relation) //nolint:forcetypeassert // All entities in run are relations.
 
 		keyIDs, valIDs := calcTagIDs(r.Tags, bc.table)
+		rInfo, _ := r.GetInfo()
 		memids := make([]int64, len(r.Members))
 		roleids := make([]int32, len(r.Members))
 		types := make([]pb.Relation_MemberType, len(r.Members))
@@ -247,7 +249,7 @@ func (bc *blockContext) extractRelations(run []model.Entity) []*pb.Relation {
 			Id:       proto.Int64(int64(r.ID)),
 			Keys:     keyIDs,
 			Vals:     valIDs,
-			Info:     toInfoPb(r.Info, bc.table),
+			Info:     toInfoPb(rInfo, bc.table),
 			RolesSid: roleids,
 			Memids:   calcDeltas(memids),
 			Types:    types,
@@ -266,12 +268,12 @@ func extractMemberRoles(strings *Strings, r *model.Relation) {
 }
 
 func extractTagsAndInfo(strings *Strings, e model.Entity) {
-	for k, v := range e.GetTags() {
-		strings.Add(k)
-		strings.Add(v)
+	for _, t := range e.GetTags() {
+		strings.Add(t.Key)
+		strings.Add(t.Value)
 	}
 
-	if info := e.GetInfo(); info != nil {
+	if info, ok := e.GetInfo(); ok {
 		strings.Add(info.User)
 	}
 }
@@ -302,24 +304,23 @@ func calcDeltas[T interface {
 	return deltas
 }
 
-func calcTagIDs(tags map[string]string, table *Table) (keyIDs, valIDs []uint32) {
-	keys := make([]string, 0, len(tags))
-
-	for k := range tags {
-		keys = append(keys, k)
+func calcTagIDs(tags model.Tags, table *Table) (keyIDs, valIDs []uint32) {
+	if len(tags) == 0 {
+		return nil, nil
 	}
 
-	sort.Strings(keys)
+	keyIDs = make([]uint32, len(tags))
+	valIDs = make([]uint32, len(tags))
 
-	for _, k := range keys {
-		keyIDs = append(keyIDs, uint32(table.IndexOf(k)))       //nolint:gosec // IndexOf returns an index that is not negative.
-		valIDs = append(valIDs, uint32(table.IndexOf(tags[k]))) //nolint:gosec // IndexOf returns an index that is not negative.
+	for i, t := range tags {
+		keyIDs[i] = uint32(table.IndexOf(t.Key))   //nolint:gosec // IndexOf returns an index that is not negative.
+		valIDs[i] = uint32(table.IndexOf(t.Value)) //nolint:gosec // IndexOf returns an index that is not negative.
 	}
 
 	return keyIDs, valIDs
 }
 
-func toInfoPb(info *model.Info, table *Table) *pb.Info {
+func toInfoPb(info model.Info, table *Table) *pb.Info {
 	pbInfo := &pb.Info{
 		Version:   proto.Int32(info.Version),
 		Timestamp: proto.Int64(fromTimestamp(DateGranularityMs, info.Timestamp)),

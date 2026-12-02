@@ -60,8 +60,10 @@ func TestParsePrimitiveBlockDecodesNonDenseNode(t *testing.T) {
 	require.True(t, ok)
 
 	assert.Equal(t, model.ID(42), n.ID)
-	assert.Equal(t, map[string]string{"name": "value"}, n.Tags)
-	assert.Equal(t, int32(3), n.Info.Version)
+	assert.Equal(t, model.Tags{{Key: "name", Value: "value"}}, n.Tags)
+	gotInfo, ok := n.GetInfo()
+	assert.True(t, ok)
+	assert.Equal(t, int32(3), gotInfo.Version)
 	assert.InDelta(t, 51.5, float64(n.Lat), 1e-9)
 	assert.InDelta(t, -0.1, float64(n.Lon), 1e-9)
 }
@@ -115,7 +117,90 @@ func TestParsePrimitiveBlockDecodesTimestampsAfter2038(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, entities, 1)
 
-			assert.Equal(t, want, entities[0].GetInfo().Timestamp)
+			info, ok := entities[0].GetInfo()
+			require.True(t, ok)
+			assert.Equal(t, want, info.Timestamp)
+		})
+	}
+}
+
+// TestParsePrimitiveBlockDecodesNodeWithNoInfoOrTags decodes a node that has
+// no info field and no tags. GetInfo of the node returns false, and the node
+// has nil Tags.
+func TestParsePrimitiveBlockDecodesNodeWithNoInfoOrTags(t *testing.T) {
+	block := message(
+		field(1, field(1, nil)), // stringtable with the empty string
+		field(2, field(1, message( // primitivegroup.nodes
+			varint(1, protowire.EncodeZigZag(42)), // id
+			varint(8, 0),                          // lat
+			varint(9, 0),                          // lon
+		))),
+	)
+
+	entities, err := parsePrimitiveBlock(block)
+	require.NoError(t, err)
+	require.Len(t, entities, 1)
+
+	assert.Equal(t, &model.Node{ID: 42}, entities[0])
+}
+
+// TestParsePrimitiveBlockKeepsTagOrderAndRepeatedKeys decodes tags whose keys
+// are not sorted, and a key that occurs two times. The decoder keeps the order
+// of the file and both tags with the same key.
+func TestParsePrimitiveBlockKeepsTagOrderAndRepeatedKeys(t *testing.T) {
+	table := message(
+		field(1, nil),         // ""
+		field(1, []byte("a")), // 1
+		field(1, []byte("b")), // 2
+		field(1, []byte("c")), // 3
+	)
+
+	want := model.Tags{{Key: "b", Value: "a"}, {Key: "a", Value: "c"}, {Key: "b", Value: "c"}}
+
+	tests := []struct {
+		name  string
+		group []byte
+	}{
+		{
+			name: "node",
+			group: field(1, message( // nodes
+				varint(1, protowire.EncodeZigZag(42)), // id
+				field(2, packedVarint(2, 1, 2)),       // keys
+				field(3, packedVarint(1, 3, 3)),       // vals
+				varint(8, 0),                          // lat
+				varint(9, 0),                          // lon
+			)),
+		},
+		{
+			name: "dense node",
+			group: field(2, message( // dense
+				field(1, packedZigZag(42)), // id
+				field(5, message( // denseinfo
+					field(1, packedVarint(1)), // version
+					field(2, packedZigZag(0)), // timestamp
+					field(3, packedZigZag(0)), // changeset
+					field(4, packedZigZag(0)), // uid
+					field(5, packedZigZag(0)), // user_sid
+				)),
+				field(8, packedZigZag(0)),                    // lat
+				field(9, packedZigZag(0)),                    // lon
+				field(10, packedVarint(2, 1, 1, 3, 2, 3, 0)), // keys_vals
+			)),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			block := message(
+				field(1, table),    // stringtable
+				field(2, tc.group), // primitivegroup
+			)
+
+			entities, err := parsePrimitiveBlock(block)
+			require.NoError(t, err)
+			require.Len(t, entities, 1)
+
+			assert.Equal(t, want, entities[0].GetTags())
 		})
 	}
 }

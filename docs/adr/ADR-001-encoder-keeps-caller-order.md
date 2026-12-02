@@ -127,7 +127,7 @@ header, and a string table at each type change.
 
 - The same input gives a file with the same bytes on each run. The block
   order is fixed. The encoder sorts the string table of each block, and it
-  sorts the tags of each entity by key.
+  writes the tags of each entity in the order of the slice.
 - Input that changes the entity type often gives full blocks, not one small
   block for each run of one type.
 

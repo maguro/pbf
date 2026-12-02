@@ -92,9 +92,9 @@ The decoder returns entities as `*model.Node`, `*model.Way`, and
 for _, e := range entities {
 	switch v := e.(type) {
 	case *model.Node:
-		fmt.Println(v.ID, v.Lat, v.Lon, v.Tags["name"])
+		fmt.Println(v.ID, v.Lat, v.Lon, v.Tags.Find("name"))
 	case *model.Way:
-		fmt.Println(v.ID, v.NodeIDs, v.Tags["highway"])
+		fmt.Println(v.ID, v.NodeIDs, v.Tags.Find("highway"))
 	case *model.Relation:
 		for _, m := range v.Members {
 			fmt.Println(v.ID, m.Type, m.ID, m.Role)
@@ -107,7 +107,11 @@ for _, e := range entities {
 minutes, and seconds. Use `float64(v.Lat)` to get decimal degrees.
 
 All three types implement `model.Entity`, which provides `GetID`, `GetTags`,
-and `GetInfo`. `Info` holds the version, changeset, user, and timestamp.
+and `GetInfo`. `Tags` is a slice of `model.Tag` in file order. `Find`,
+`HasTag`, and `Map` look up a tag by key. `GetInfo` returns a `model.Info` and
+a bool. The `Info` holds the version, changeset, user, and timestamp. The bool
+is false when the file has no info for the entity. Then the `Info` is the zero
+value. `SetInfo` sets the `Info` of an entity.
 
 ### Read the file header
 
@@ -177,21 +181,25 @@ func main() {
 		log.Fatal(err)
 	}
 
-	info := &model.Info{Version: 1, Timestamp: time.Now(), Visible: true}
+	info := model.Info{Version: 1, Timestamp: time.Now(), Visible: true}
 
-	if err := e.EncodeBatch([]model.Entity{
-		&model.Node{ID: 1, Lat: 51.5007, Lon: -0.1246, Info: info},
-		&model.Node{ID: 2, Lat: 51.5014, Lon: -0.1419, Info: info},
-	}); err != nil {
+	n1 := &model.Node{ID: 1, Lat: 51.5007, Lon: -0.1246}
+	n1.SetInfo(info)
+	n2 := &model.Node{ID: 2, Lat: 51.5014, Lon: -0.1419}
+	n2.SetInfo(info)
+
+	if err := e.EncodeBatch([]model.Entity{n1, n2}); err != nil {
 		log.Fatal(err)
 	}
 
-	if err := e.Encode(&model.Way{
+	w := &model.Way{
 		ID:      10,
 		NodeIDs: []model.ID{1, 2},
-		Tags:    map[string]string{"highway": "footway"},
-		Info:    info,
-	}); err != nil {
+		Tags:    model.Tags{{Key: "highway", Value: "footway"}},
+	}
+	w.SetInfo(info)
+
+	if err := e.Encode(w); err != nil {
 		log.Fatal(err)
 	}
 

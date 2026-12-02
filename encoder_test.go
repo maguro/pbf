@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"m4o.io/pbf/v2/internal/modeltest"
 	"m4o.io/pbf/v2/internal/pb"
 	"m4o.io/pbf/v2/model"
 )
@@ -131,34 +132,32 @@ func TestRoundTripDropsDenseNodeVisibility(t *testing.T) {
 	t.Parallel()
 
 	nodes := []model.Entity{
-		&model.Node{
+		modeltest.WithInfo(&model.Node{
 			ID:   1001,
 			Lat:  42.1234567,
 			Lon:  -71.9876543,
-			Tags: map[string]string{"name": "hidden"},
-			Info: &model.Info{
-				Version:   3,
-				UID:       101,
-				Timestamp: time.Unix(1_700_000_000, 0).UTC(),
-				Changeset: 55,
-				User:      "alice",
-				Visible:   false,
-			},
-		},
-		&model.Node{
+			Tags: model.Tags{{Key: "name", Value: "hidden"}},
+		}, model.Info{
+			Version:   3,
+			UID:       101,
+			Timestamp: time.Unix(1_700_000_000, 0).UTC(),
+			Changeset: 55,
+			User:      "alice",
+			Visible:   false,
+		}),
+		modeltest.WithInfo(&model.Node{
 			ID:   1002,
 			Lat:  42.2234567,
 			Lon:  -71.8876543,
-			Tags: map[string]string{"name": "shown"},
-			Info: &model.Info{
-				Version:   4,
-				UID:       102,
-				Timestamp: time.Unix(1_700_000_500, 0).UTC(),
-				Changeset: 56,
-				User:      "bob",
-				Visible:   true,
-			},
-		},
+			Tags: model.Tags{{Key: "name", Value: "shown"}},
+		}, model.Info{
+			Version:   4,
+			UID:       102,
+			Timestamp: time.Unix(1_700_000_500, 0).UTC(),
+			Changeset: 56,
+			User:      "bob",
+			Visible:   true,
+		}),
 	}
 
 	var encoded bytes.Buffer
@@ -196,7 +195,8 @@ func TestRoundTripDropsDenseNodeVisibility(t *testing.T) {
 				t.Fatalf("expected *model.Node, got %T", entity)
 			}
 
-			gotVisibility[node.ID] = node.Info.Visible
+			info, _ := node.GetInfo()
+			gotVisibility[node.ID] = info.Visible
 		}
 	}
 
@@ -218,7 +218,7 @@ func TestRoundTripPreservesOsmosisReplicationTimestamp(t *testing.T) {
 	want := time.Date(2024, time.October, 28, 21, 21, 30, 0, time.UTC)
 
 	nodes := []model.Entity{
-		&model.Node{ID: 1, Info: &model.Info{Visible: true}},
+		modeltest.WithInfo(&model.Node{ID: 1}, model.Info{Visible: true}),
 	}
 
 	var encoded bytes.Buffer
@@ -247,18 +247,18 @@ func TestRoundTripPreservesOsmosisReplicationTimestamp(t *testing.T) {
 func TestEncoderKeepsCallerOrder(t *testing.T) {
 	t.Parallel()
 
-	info := func() *model.Info {
-		return &model.Info{Timestamp: time.Unix(1_700_000_000, 0).UTC(), Visible: true}
+	info := func() model.Info {
+		return model.Info{Timestamp: time.Unix(1_700_000_000, 0).UTC(), Visible: true}
 	}
 
 	want := []model.Entity{
-		&model.Relation{ID: 1, Info: info()},
-		&model.Node{ID: 1, Info: info()},
-		&model.Way{ID: 1, Info: info()},
-		&model.Node{ID: 2, Info: info()},
-		&model.Node{ID: 3, Info: info()},
-		&model.Relation{ID: 2, Info: info()},
-		&model.Way{ID: 2, Info: info()},
+		modeltest.WithInfo(&model.Relation{ID: 1}, info()),
+		modeltest.WithInfo(&model.Node{ID: 1}, info()),
+		modeltest.WithInfo(&model.Way{ID: 1}, info()),
+		modeltest.WithInfo(&model.Node{ID: 2}, info()),
+		modeltest.WithInfo(&model.Node{ID: 3}, info()),
+		modeltest.WithInfo(&model.Relation{ID: 2}, info()),
+		modeltest.WithInfo(&model.Way{ID: 2}, info()),
 	}
 
 	encode := func() []byte {
@@ -308,8 +308,8 @@ func TestEncoderKeepsCallerOrder(t *testing.T) {
 func TestRoundTripWithEachCompression(t *testing.T) {
 	t.Parallel()
 
-	info := func() *model.Info {
-		return &model.Info{
+	info := func() model.Info {
+		return model.Info{
 			Version:   2,
 			UID:       7,
 			Timestamp: time.Unix(1_700_000_000, 0).UTC(),
@@ -320,18 +320,17 @@ func TestRoundTripWithEachCompression(t *testing.T) {
 	}
 
 	want := []model.Entity{
-		&model.Node{ID: 1, Tags: map[string]string{"name": "a"}, Info: info(), Lat: 42.5, Lon: -71.25},
-		&model.Node{ID: 2, Tags: map[string]string{}, Info: info(), Lat: 42.75, Lon: -71.5},
-		&model.Way{ID: 10, Tags: map[string]string{"highway": "path"}, Info: info(), NodeIDs: []model.ID{1, 2}},
-		&model.Relation{
+		modeltest.WithInfo(&model.Node{ID: 1, Tags: model.Tags{{Key: "name", Value: "a"}}, Lat: 42.5, Lon: -71.25}, info()),
+		modeltest.WithInfo(&model.Node{ID: 2, Lat: 42.75, Lon: -71.5}, info()),
+		modeltest.WithInfo(&model.Way{ID: 10, Tags: model.Tags{{Key: "highway", Value: "path"}}, NodeIDs: []model.ID{1, 2}}, info()),
+		modeltest.WithInfo(&model.Relation{
 			ID:   20,
-			Tags: map[string]string{"type": "route"},
-			Info: info(),
+			Tags: model.Tags{{Key: "type", Value: "route"}},
 			Members: []model.Member{
 				{ID: 10, Type: model.WAY, Role: "forward"},
 				{ID: 1, Type: model.NODE, Role: "stop"},
 			},
-		},
+		}, info()),
 	}
 
 	tests := []struct {
@@ -394,7 +393,7 @@ func TestRoundTripPreservesHeaderOptions(t *testing.T) {
 	enc, err := NewEncoder(&encoded, opts...)
 	require.NoError(t, err)
 
-	node := &model.Node{ID: 1, Info: &model.Info{Visible: true}}
+	node := modeltest.WithInfo(&model.Node{ID: 1}, model.Info{Visible: true})
 	require.NoError(t, enc.Encode(node))
 	enc.Close()
 

@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"m4o.io/pbf/v2/internal/modeltest"
 	"m4o.io/pbf/v2/model"
 )
 
@@ -27,10 +28,12 @@ func TestCalcDeltasFloat(t *testing.T) {
 	assert.Equal(t, deltas, calcDeltas(nodes))
 }
 
+// TestCalcIDs checks that calcTagIDs keeps the order of the tags. It does not
+// sort them by key.
 func TestCalcIDs(t *testing.T) {
-	tags := map[string]string{"a": "b", "c": "d", "e": "f"}
-	expectedKeyIDs := []uint32{1, 3, 5}
-	expectedTagIDs := []uint32{2, 4, 6}
+	tags := model.Tags{{Key: "e", Value: "f"}, {Key: "a", Value: "b"}, {Key: "c", Value: "d"}}
+	expectedKeyIDs := []uint32{5, 1, 3}
+	expectedTagIDs := []uint32{6, 2, 4}
 
 	strings := NewStrings()
 	strings.Add("a")
@@ -63,7 +66,7 @@ func TestToInfoPbKeepsTimestampsAfter2038(t *testing.T) {
 	strings.Add("")
 	table := strings.CalcTable()
 
-	info := &model.Info{Timestamp: time.Unix(seconds, 0)}
+	info := model.Info{Timestamp: time.Unix(seconds, 0)}
 
 	pbInfo := toInfoPb(info, table)
 
@@ -78,7 +81,7 @@ func TestToInfoPbOmitsVisible(t *testing.T) {
 	strings.Add("")
 	table := strings.CalcTable()
 
-	pbInfo := toInfoPb(&model.Info{Visible: false}, table)
+	pbInfo := toInfoPb(model.Info{Visible: false}, table)
 
 	assert.Nil(t, pbInfo.Visible)
 }
@@ -87,8 +90,8 @@ func TestToInfoPbOmitsVisible(t *testing.T) {
 // rule as TestToInfoPbOmitsVisible.
 func TestExtractDenseNodesOmitsVisible(t *testing.T) {
 	entities := []model.Entity{
-		&model.Node{ID: 1, Info: &model.Info{Visible: false}},
-		&model.Node{ID: 2, Info: &model.Info{Visible: true}},
+		modeltest.WithInfo(&model.Node{ID: 1}, model.Info{Visible: false}),
+		modeltest.WithInfo(&model.Node{ID: 2}, model.Info{Visible: true}),
 	}
 
 	dense := newBlockContext(entities).extractDenseNodes(entities)
@@ -99,14 +102,14 @@ func TestExtractDenseNodesOmitsVisible(t *testing.T) {
 func TestExtractPrimitiveBlockGroupsRunsInOrder(t *testing.T) {
 	t.Parallel()
 
-	info := func() *model.Info { return &model.Info{Visible: true} }
+	info := func() model.Info { return model.Info{Visible: true} }
 
 	entities := []model.Entity{
-		&model.Node{ID: 1, Info: info()},
-		&model.Node{ID: 2, Info: info()},
-		&model.Way{ID: 10, Info: info()},
-		&model.Relation{ID: 20, Info: info()},
-		&model.Node{ID: 5, Info: info()},
+		modeltest.WithInfo(&model.Node{ID: 1}, info()),
+		modeltest.WithInfo(&model.Node{ID: 2}, info()),
+		modeltest.WithInfo(&model.Way{ID: 10}, info()),
+		modeltest.WithInfo(&model.Relation{ID: 20}, info()),
+		modeltest.WithInfo(&model.Node{ID: 5}, info()),
 	}
 
 	groups := newBlockContext(entities).extractPrimitiveBlock().GetPrimitivegroup()

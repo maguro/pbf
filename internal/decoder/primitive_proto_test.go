@@ -261,13 +261,14 @@ func protoParseBlock(block []byte) ([]model.Entity, error) {
 
 	for _, pg := range blk.GetPrimitivegroup() {
 		for _, node := range pg.GetNodes() {
-			entities = append(entities, &model.Node{
+			n := &model.Node{
 				ID:   model.ID(node.GetId()),
 				Tags: c.decodeTags(node.GetKeys(), node.GetVals()),
-				Info: protoInfo(c, node.GetInfo()),
 				Lat:  model.ToDegrees(c.latOffset, c.granularity, node.GetLat()),
 				Lon:  model.ToDegrees(c.lonOffset, c.granularity, node.GetLon()),
-			})
+			}
+			setProtoInfo(c, n, node.GetInfo())
+			entities = append(entities, n)
 		}
 
 		entities = append(entities, protoDenseNodes(c, pg.GetDense())...)
@@ -282,12 +283,13 @@ func protoParseBlock(block []byte) ([]model.Entity, error) {
 				nodeIDs[j] = model.ID(nodeID)
 			}
 
-			entities = append(entities, &model.Way{
+			w := &model.Way{
 				ID:      model.ID(way.GetId()),
 				Tags:    c.decodeTags(way.GetKeys(), way.GetVals()),
 				NodeIDs: nodeIDs,
-				Info:    protoInfo(c, way.GetInfo()),
-			})
+			}
+			setProtoInfo(c, w, way.GetInfo())
+			entities = append(entities, w)
 		}
 
 		for _, relation := range pg.GetRelations() {
@@ -304,12 +306,13 @@ func protoParseBlock(block []byte) ([]model.Entity, error) {
 				}
 			}
 
-			entities = append(entities, &model.Relation{
+			r := &model.Relation{
 				ID:      model.ID(relation.GetId()),
 				Tags:    c.decodeTags(relation.GetKeys(), relation.GetVals()),
-				Info:    protoInfo(c, relation.GetInfo()),
 				Members: members,
-			})
+			}
+			setProtoInfo(c, r, relation.GetInfo())
+			entities = append(entities, r)
 		}
 	}
 
@@ -350,30 +353,39 @@ func protoDenseNodes(c *blockContext, nodes *pb.DenseNodes) []model.Entity {
 		lat += lats[i]
 		lon += lons[i]
 
-		entities = append(entities, &model.Node{
+		n := &model.Node{
 			ID:   model.ID(id),
 			Tags: tic.decodeTags(),
-			Info: dic.decodeInfo(i),
 			Lat:  model.ToDegrees(c.latOffset, c.granularity, lat),
 			Lon:  model.ToDegrees(c.lonOffset, c.granularity, lon),
-		})
+		}
+		n.SetInfo(dic.decodeInfo(i))
+		entities = append(entities, n)
 	}
 
 	return entities
 }
 
-func protoInfo(c *blockContext, info *pb.Info) *model.Info {
-	i := &model.Info{Visible: true}
+// setProtoInfo sets the Info of e from info. It does nothing if info is nil.
+func setProtoInfo(c *blockContext, e interface{ SetInfo(info model.Info) }, info *pb.Info) {
 	if info != nil {
-		i.Version = info.GetVersion()
-		i.Timestamp = toTimestamp(c.dateGranularity, info.GetTimestamp())
-		i.Changeset = info.GetChangeset()
-		i.UID = model.UID(info.GetUid())
-		i.User = c.strings[info.GetUserSid()]
+		e.SetInfo(protoInfo(c, info))
+	}
+}
 
-		if info.Visible != nil {
-			i.Visible = info.GetVisible()
-		}
+func protoInfo(c *blockContext, info *pb.Info) model.Info {
+
+	i := model.Info{
+		Version:   info.GetVersion(),
+		UID:       model.UID(info.GetUid()),
+		Timestamp: toTimestamp(c.dateGranularity, info.GetTimestamp()),
+		Changeset: info.GetChangeset(),
+		User:      c.strings[info.GetUserSid()],
+		Visible:   true,
+	}
+
+	if info.Visible != nil {
+		i.Visible = info.GetVisible()
 	}
 
 	return i

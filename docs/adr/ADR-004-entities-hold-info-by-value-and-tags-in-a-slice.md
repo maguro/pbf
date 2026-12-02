@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -50,11 +50,21 @@ says: "each collection may only contain a key once".
 
 ### Info
 
-`Node`, `Way`, and `Relation` have the field `Info Info`, not `Info *Info`.
-Each type also has the field `HasInfo bool`. `HasInfo` is true when the file
-has info for the entity.
+`Node`, `Way`, and `Relation` hold an `Info` value, not an `*Info`. Each
+type also holds a flag that is true when the entity has an `Info`. Both
+fields are unexported:
 
-`Entity.GetInfo` returns `(Info, bool)`. The bool is the value of `HasInfo`.
+- `info Info`
+- `hasInfo bool`
+
+Each type has these methods:
+
+- `SetInfo(info Info)` sets the `Info` and sets the flag to true.
+- `GetInfo() (Info, bool)` returns the `Info` and the flag. When the flag is
+  false, it returns the zero `Info`.
+
+The `Entity` interface has `GetInfo`. The decoder calls `SetInfo` when the
+file has info for the entity.
 
 When an `Info` message has no `version` field, the decoder sets
 `Info.Version` to -1, as the format specifies. The value -1 does not mean
@@ -106,6 +116,11 @@ Each decoder is a copy of the code at commit `2db5030`:
 A test of the benchmark checked that the three decoders return the same
 number of entities and the same number of tags for each file.
 
+In the "Tags and Info" decoder, the flag was an exported field, `HasInfo`.
+The Decision section makes the flag and the `Info` unexported. The entity
+types have the same fields in the same order, so this change does not
+change the size of an entity.
+
 ### Tags in a slice make the decoder faster
 
 | File | Before | Tags | Tags and Info |
@@ -150,13 +165,19 @@ The format keeps the metadata of an entity in a separate `Info` message.
 Package `model` keeps the `Info` type for the same data. A field of `Info`
 has the same name and meaning as the field of the message.
 
-### `HasInfo` follows the format, and -1 does not
+### A presence flag follows the format, and -1 does not
 
 The format marks an entity that has no info with an absent `info` field. It
 gives no value of `Info` for this case. The value -1 marks an `Info` message
 that has no `version` field. Such a message can still have a timestamp, a
 changeset, a user ID, and a user name. If -1 marked "no info", the decoder
 could not return these fields.
+
+### `SetInfo` keeps the flag and the `Info` in agreement
+
+The flag and the `Info` must change together. Only `SetInfo` can set the
+`Info`, and `SetInfo` also sets the flag. Thus a caller cannot set an `Info`
+and leave the flag false. The caller does not need to know about the flag.
 
 ### The caller controls the order of the tags
 
@@ -184,10 +205,12 @@ A caller who needs the rule checks it.
   this API.
 - `Find` and `HasTag` read the tags one after the other until they find the
   key. A lookup in a map does not read all tags.
-- A caller must check `HasInfo` before the caller uses `Info`. When `HasInfo`
-  is false, `Info` is the zero value. In the zero value, `Visible` is false.
-  Before this decision, the decoder returned an `Info` with `Visible` set to
-  true for an entity that had no info.
+- A caller must check the bool from `GetInfo` before the caller uses the
+  `Info`. When the bool is false, the `Info` is the zero value. In the zero
+  value, `Visible` is false. Before this decision, the decoder returned an
+  `Info` with `Visible` set to true for an entity that had no info.
+- Outside package `model`, a struct literal cannot set the `Info` of an
+  entity. The caller makes the entity, and then calls `SetInfo`.
 - A decoded entity can have two tags with the same key. Before this decision,
   the map kept one of them.
 - The encoder no longer sorts the tags. Two slices that hold the same tags in
@@ -196,8 +219,8 @@ A caller who needs the rule checks it.
 ### Accepted Trade-Off
 
 The project accepts two costs in exchange for a faster decoder with fewer
-allocations. A lookup by key is less convenient. The caller must check
-`HasInfo`.
+allocations. A lookup by key is less convenient. The caller must check the
+bool from `GetInfo`.
 
 ## Rejected Alternatives
 
@@ -226,6 +249,14 @@ This change removes the `Info` type. It gives the same allocations as an
 With struct embedding, a caller can read `node.Version` and
 `node.Info.Version`. Two names for one field give no benefit.
 
+### Export the flag as the field `HasInfo`
+
+With an exported `Info` field and an exported `HasInfo` field, a caller can
+make an entity with a struct literal. But a caller who sets `Info` must
+also set `HasInfo`. If the caller does not set `HasInfo`, `GetInfo` returns
+false, and the encoder does not see the `Info`. The caller must know a rule
+of the type that the type can keep itself.
+
 ### Use a `Version` of -1 to mark an entity with no info
 
 The Rationale section gives the reason. The value -1 has a different meaning
@@ -253,7 +284,8 @@ change that implements this decision also changes that sentence of ADR-001.
 
 - Issue #13 (the encoder panics on a node with no Info) and issue #14 (the
   decoder panics on dense nodes without metadata). This decision defines
-  `HasInfo`, but it does not fix these issues.
+  how an entity marks that it has no info, but it does not fix these
+  issues.
 - The `Visible` field and history files (issue #24).
 - The fields of `Info`, and the types of `NodeIDs` and `Members`.
 - The extra bytes that the buffer pools of the decoder allocate.

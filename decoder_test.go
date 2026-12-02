@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"m4o.io/pbf/v2/internal/encoder"
+	"m4o.io/pbf/v2/internal/modeltest"
 	"m4o.io/pbf/v2/model"
 )
 
@@ -92,7 +93,7 @@ func TestDecoderKeepsFileOrder(t *testing.T) {
 	require.NoError(t, err)
 
 	for id := range nEntities {
-		node := &model.Node{ID: model.ID(id), Info: &model.Info{Visible: true}}
+		node := modeltest.WithInfo(&model.Node{ID: model.ID(id)}, model.Info{Visible: true})
 		require.NoError(t, enc.Encode(node))
 	}
 

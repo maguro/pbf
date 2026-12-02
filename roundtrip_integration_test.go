@@ -19,7 +19,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"testing"
 	"time"
 
@@ -245,22 +244,13 @@ func digestEntities(nodeHasher, wayHasher, relHasher *multisetHasher, stats *ent
 	for _, entity := range entities {
 		stats.total++
 		switch typed := entity.(type) {
-		case model.Node:
-			stats.nodes++
-			nodeHasher.AddNode(typed)
 		case *model.Node:
 			stats.nodes++
 			nodeHasher.AddNode(*typed)
 			stats.extent.ExpandWithLatLng(typed.Lat, typed.Lon)
-		case model.Way:
-			stats.ways++
-			wayHasher.AddWay(typed)
 		case *model.Way:
 			stats.ways++
 			wayHasher.AddWay(*typed)
-		case model.Relation:
-			stats.relations++
-			relHasher.AddRelation(typed)
 		case *model.Relation:
 			stats.relations++
 			relHasher.AddRelation(*typed)
@@ -315,7 +305,8 @@ func (h *multisetHasher) Digest() [sha256.Size]byte {
 
 func writeNode(h hash.Hash, n model.Node) {
 	writeInt64(h, int64(n.ID))
-	writeInfo(h, n.Info)
+	info, hasInfo := n.GetInfo()
+	writeInfo(h, info, hasInfo)
 	writeTags(h, n.Tags)
 	writeInt64(h, model.ToCoordinate(0, 100, n.Lat))
 	writeInt64(h, model.ToCoordinate(0, 100, n.Lon))
@@ -323,7 +314,8 @@ func writeNode(h hash.Hash, n model.Node) {
 
 func writeWay(h hash.Hash, w model.Way) {
 	writeInt64(h, int64(w.ID))
-	writeInfo(h, w.Info)
+	info, hasInfo := w.GetInfo()
+	writeInfo(h, info, hasInfo)
 	writeTags(h, w.Tags)
 	writeInt(h, len(w.NodeIDs))
 	for _, nodeID := range w.NodeIDs {
@@ -333,7 +325,8 @@ func writeWay(h hash.Hash, w model.Way) {
 
 func writeRelation(h hash.Hash, r model.Relation) {
 	writeInt64(h, int64(r.ID))
-	writeInfo(h, r.Info)
+	info, hasInfo := r.GetInfo()
+	writeInfo(h, info, hasInfo)
 	writeTags(h, r.Tags)
 	writeInt(h, len(r.Members))
 	for _, member := range r.Members {
@@ -343,8 +336,8 @@ func writeRelation(h hash.Hash, r model.Relation) {
 	}
 }
 
-func writeInfo(h hash.Hash, info *model.Info) {
-	if info == nil {
+func writeInfo(h hash.Hash, info model.Info, hasInfo bool) {
+	if !hasInfo {
 		writeByte(h, 0)
 		return
 	}
@@ -362,21 +355,11 @@ func writeInfo(h hash.Hash, info *model.Info) {
 	}
 }
 
-func writeTags(h hash.Hash, tags map[string]string) {
+func writeTags(h hash.Hash, tags model.Tags) {
 	writeInt(h, len(tags))
-	if len(tags) == 0 {
-		return
-	}
-
-	keys := make([]string, 0, len(tags))
-	for key := range tags {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-
-	for _, key := range keys {
-		writeString(h, key)
-		writeString(h, tags[key])
+	for _, tag := range tags {
+		writeString(h, tag.Key)
+		writeString(h, tag.Value)
 	}
 }
 

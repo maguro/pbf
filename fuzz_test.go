@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"m4o.io/pbf/v2/internal/encoder"
+	"m4o.io/pbf/v2/internal/modeltest"
 	"m4o.io/pbf/v2/model"
 )
 
@@ -87,16 +88,15 @@ func FuzzRoundTrip(f *testing.F) {
 			User:      user,
 			Visible:   visible,
 		}
-		tags := map[string]string{key: value}
+		tags := model.Tags{{Key: key, Value: value}}
 		nodeID := model.ID(id)
 
 		want := []model.Entity{
-			&model.Node{ID: nodeID, Tags: tags, Info: &info, Lat: model.Degrees(lat), Lon: model.Degrees(lon)},
-			&model.Way{ID: nodeID, Tags: tags, Info: &info, NodeIDs: []model.ID{nodeID, nodeID + model.ID(refDelta)}},
-			&model.Relation{
-				ID: nodeID, Tags: tags, Info: &info,
-				Members: []model.Member{{ID: nodeID, Type: model.NODE, Role: value}},
-			},
+			modeltest.WithInfo(&model.Node{ID: nodeID, Tags: tags, Lat: model.Degrees(lat), Lon: model.Degrees(lon)}, info),
+			modeltest.WithInfo(&model.Way{ID: nodeID, Tags: tags, NodeIDs: []model.ID{nodeID, nodeID + model.ID(refDelta)}}, info),
+			modeltest.WithInfo(&model.Relation{
+				ID: nodeID, Tags: tags, Members: []model.Member{{ID: nodeID, Type: model.NODE, Role: value}},
+			}, info),
 		}
 
 		got := roundTrip(t, want)
@@ -155,13 +155,15 @@ func normalizeEntities(entities []model.Entity) []model.Entity {
 
 // normalizeEntity returns a copy of the entity with the precision of the PBF
 // format: coordinates in units of the encoder granularity, timestamps in
-// whole seconds, and nil for empty tag maps.
+// whole seconds, and nil for empty Tags.
 func normalizeEntity(entity model.Entity) model.Entity {
 	switch e := entity.(type) {
 	case *model.Node:
 		n := *e
 		n.Tags = normalizeTags(n.Tags)
-		n.Info = normalizeInfo(n.Info)
+		if info, ok := n.GetInfo(); ok {
+			n.SetInfo(normalizeInfo(info))
+		}
 		n.Lat = normalizeDegrees(n.Lat)
 		n.Lon = normalizeDegrees(n.Lon)
 
@@ -169,13 +171,17 @@ func normalizeEntity(entity model.Entity) model.Entity {
 	case *model.Way:
 		w := *e
 		w.Tags = normalizeTags(w.Tags)
-		w.Info = normalizeInfo(w.Info)
+		if info, ok := w.GetInfo(); ok {
+			w.SetInfo(normalizeInfo(info))
+		}
 
 		return &w
 	case *model.Relation:
 		r := *e
 		r.Tags = normalizeTags(r.Tags)
-		r.Info = normalizeInfo(r.Info)
+		if info, ok := r.GetInfo(); ok {
+			r.SetInfo(normalizeInfo(info))
+		}
 
 		return &r
 	default:
@@ -183,7 +189,7 @@ func normalizeEntity(entity model.Entity) model.Entity {
 	}
 }
 
-func normalizeTags(tags map[string]string) map[string]string {
+func normalizeTags(tags model.Tags) model.Tags {
 	if len(tags) == 0 {
 		return nil
 	}
@@ -191,12 +197,7 @@ func normalizeTags(tags map[string]string) map[string]string {
 	return tags
 }
 
-func normalizeInfo(info *model.Info) *model.Info {
-	if info == nil {
-		return nil
-	}
-
-	i := *info
+func normalizeInfo(i model.Info) model.Info {
 	seconds := i.Timestamp.Unix()
 	i.Timestamp = time.Unix(seconds, 0).UTC()
 
@@ -205,7 +206,7 @@ func normalizeInfo(info *model.Info) *model.Info {
 	// fuzz value has no effect on the result.
 	i.Visible = true
 
-	return &i
+	return i
 }
 
 func normalizeDegrees(degrees model.Degrees) model.Degrees {

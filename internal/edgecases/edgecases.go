@@ -10,8 +10,8 @@
 // The cases cover what the OSM extracts in testdata do not have: extreme IDs
 // and Info values, deltas that wrap, empty lists, and unusual strings.
 //
-// Each entity has a visible Info. The encoder panics on a nil Info (#13), and
-// it writes no historical information (#24).
+// Each entity has a visible Info. The encoder writes no historical
+// information (#24).
 package edgecases
 
 import (
@@ -19,6 +19,7 @@ import (
 	"math"
 	"time"
 
+	"m4o.io/pbf/v2/internal/modeltest"
 	"m4o.io/pbf/v2/model"
 )
 
@@ -67,11 +68,11 @@ func Cases() []Case {
 	recent := time.Date(2026, time.November, 3, 12, 34, 56, 0, time.UTC)
 	before1970 := time.Date(1900, time.January, 1, 0, 0, 0, 0, time.UTC)
 
-	zero := func() *model.Info {
-		return &model.Info{Timestamp: epoch, Visible: true}
+	zero := func() model.Info {
+		return model.Info{Timestamp: epoch, Visible: true}
 	}
-	full := func() *model.Info {
-		return &model.Info{
+	full := func() model.Info {
+		return model.Info{
 			Version:   1 << 30,
 			UID:       math.MaxInt32,
 			Timestamp: recent,
@@ -80,169 +81,176 @@ func Cases() []Case {
 			Visible:   true,
 		}
 	}
-	negative := func() *model.Info {
-		return &model.Info{Version: -1, UID: -1, Timestamp: before1970, Changeset: -1, User: "neg", Visible: true}
+	negative := func() model.Info {
+		return model.Info{Version: -1, UID: -1, Timestamp: before1970, Changeset: -1, User: "neg", Visible: true}
 	}
 
 	return []Case{
 		{
 			ID:     "N1",
 			Covers: "Zero Info values. The empty user is string-table index 1, because index 0 is a dummy entry.",
-			Entity: &model.Node{ID: 1, Info: zero()},
+			Entity: modeltest.WithInfo(&model.Node{ID: 1}, zero()),
 		},
 		{
 			ID:     "N2",
 			Covers: "Many tags in the dense keys_vals list, with UTF-8, spaces, = signs, and an empty value.",
-			Entity: &model.Node{ID: 2, Info: full(), Tags: manyTags(), Lat: 51.5074123, Lon: -0.1278456},
+			Entity: modeltest.WithInfo(&model.Node{ID: 2, Tags: manyTags(), Lat: 51.5074123, Lon: -0.1278456}, full()),
 		},
 		{
 			ID: "N3",
 			Covers: "A tag with an empty key. Index 0 ends the tags of a dense node, so the empty key must use " +
 				"index 1. The next case has tags, so a wrong end of tags moves tags to the wrong node.",
-			Entity: &model.Node{ID: 3, Info: full(), Tags: map[string]string{"": "x", "k": "v"}},
+			Entity: modeltest.WithInfo(&model.Node{ID: 3, Tags: model.Tags{{Key: "", Value: "x"}, {Key: "k", Value: "v"}}}, full()),
 		},
 		{
 			ID:     "N4",
 			Covers: "The maximum latitude and longitude.",
-			Entity: &model.Node{ID: 4, Info: zero(), Tags: map[string]string{"corner": "max"}, Lat: model.MaxLat, Lon: model.MaxLon},
+			Entity: modeltest.WithInfo(&model.Node{
+				ID: 4, Tags: model.Tags{{Key: "corner", Value: "max"}},
+				Lat: model.MaxLat, Lon: model.MaxLon,
+			}, zero()),
 		},
 		{
 			ID:     "N5",
 			Covers: "The minimum latitude and longitude.",
-			Entity: &model.Node{ID: 5, Info: zero(), Lat: model.MinLat, Lon: model.MinLon},
+			Entity: modeltest.WithInfo(&model.Node{ID: 5, Lat: model.MinLat, Lon: model.MinLon}, zero()),
 		},
 		{
 			ID:     "N6a",
 			Covers: "The minimum ID. The dense ID delta from the node before wraps.",
-			Entity: &model.Node{ID: minID, Info: full(), Lat: -33.8688197, Lon: 151.2092955},
+			Entity: modeltest.WithInfo(&model.Node{ID: minID, Lat: -33.8688197, Lon: 151.2092955}, full()),
 		},
 		{
 			ID:     "N6b",
 			Covers: "The maximum ID after the minimum ID. The dense ID delta of 2^64-1 wraps.",
-			Entity: &model.Node{ID: maxID, Info: full(), Lat: 35.6761919, Lon: 139.6503106},
+			Entity: modeltest.WithInfo(&model.Node{ID: maxID, Lat: 35.6761919, Lon: 139.6503106}, full()),
 		},
 		{
 			ID:     "N7a",
 			Covers: "The maximum UID.",
-			Entity: &model.Node{ID: 7, Info: &model.Info{UID: math.MaxInt32, Timestamp: recent, Visible: true}},
+			Entity: modeltest.WithInfo(&model.Node{ID: 7}, model.Info{UID: math.MaxInt32, Timestamp: recent, Visible: true}),
 		},
 		{
 			ID:     "N7b",
 			Covers: "The minimum UID after the maximum UID. The int32 dense UID delta wraps.",
-			Entity: &model.Node{ID: 8, Info: &model.Info{UID: math.MinInt32, Timestamp: recent, Visible: true}},
+			Entity: modeltest.WithInfo(&model.Node{ID: 8}, model.Info{UID: math.MinInt32, Timestamp: recent, Visible: true}),
 		},
 		{
 			ID:     "N8",
 			Covers: "Negative version, UID, and changeset, and a timestamp before 1970, in the dense Info columns.",
-			Entity: &model.Node{ID: 9, Info: negative()},
+			Entity: modeltest.WithInfo(&model.Node{ID: 9}, negative()),
 		},
 		{
 			ID:     "N9",
 			Covers: "A long UTF-8 user name in the string table.",
-			Entity: &model.Node{ID: 10, Info: &model.Info{User: longUser(), Timestamp: recent, Visible: true}},
+			Entity: modeltest.WithInfo(&model.Node{ID: 10}, model.Info{User: longUser(), Timestamp: recent, Visible: true}),
 		},
 
 		{
 			ID:     "W1",
 			Covers: "A way without refs and without tags.",
-			Entity: &model.Way{ID: 1, Info: zero()},
+			Entity: modeltest.WithInfo(&model.Way{ID: 1}, zero()),
 		},
 		{
 			ID:     "W2",
 			Covers: "A way with one ref and many tags.",
-			Entity: &model.Way{ID: 2, Info: full(), Tags: manyTags(), NodeIDs: []model.ID{1}},
+			Entity: modeltest.WithInfo(&model.Way{ID: 2, Tags: manyTags(), NodeIDs: []model.ID{1}}, full()),
 		},
 		{
 			ID:     "W3",
 			Covers: "A closed way with a repeated ref. The refs keep their order.",
-			Entity: &model.Way{ID: 3, Info: full(), NodeIDs: []model.ID{1, 2, 3, 4, 1}},
+			Entity: modeltest.WithInfo(&model.Way{ID: 3, NodeIDs: []model.ID{1, 2, 3, 4, 1}}, full()),
 		},
 		{
 			ID:     "W4",
 			Covers: "Refs of the minimum and maximum ID. The ref deltas wrap.",
-			Entity: &model.Way{ID: 4, Info: full(), NodeIDs: []model.ID{minID, maxID, minID}},
+			Entity: modeltest.WithInfo(&model.Way{ID: 4, NodeIDs: []model.ID{minID, maxID, minID}}, full()),
 		},
 		{
 			ID:     "W5",
 			Covers: "The minimum way ID, and refs to nodes that are not in the file.",
-			Entity: &model.Way{ID: minID, Info: zero(), NodeIDs: []model.ID{100, 101}},
+			Entity: modeltest.WithInfo(&model.Way{ID: minID, NodeIDs: []model.ID{100, 101}}, zero()),
 		},
 		{
 			ID:     "W6",
 			Covers: "Negative version, UID, and changeset, and a timestamp before 1970, in the Info of a way.",
-			Entity: &model.Way{ID: 6, Info: negative(), NodeIDs: []model.ID{1, 2}},
+			Entity: modeltest.WithInfo(&model.Way{ID: 6, NodeIDs: []model.ID{1, 2}}, negative()),
 		},
 
 		{
 			ID:     "R1",
 			Covers: "A relation without members.",
-			Entity: &model.Relation{ID: 1, Info: zero()},
+			Entity: modeltest.WithInfo(&model.Relation{ID: 1}, zero()),
 		},
 		{
 			ID:     "R2",
 			Covers: "Members of each type, an empty role, and a member that is the relation itself.",
-			Entity: &model.Relation{
-				ID: 2, Info: full(), Tags: manyTags(),
+			Entity: modeltest.WithInfo(&model.Relation{
+				ID: 2, Tags: manyTags(),
 				Members: []model.Member{
 					{ID: 1, Type: model.NODE, Role: "stop"},
 					{ID: 3, Type: model.WAY, Role: roleOuter},
 					{ID: 1, Type: model.RELATION, Role: ""},
 					{ID: 2, Type: model.RELATION, Role: "self"},
 				},
-			},
+			}, full()),
 		},
 		{
 			ID:     "R3",
 			Covers: "Member IDs of the minimum and maximum ID. The member ID deltas wrap. The role is UTF-8.",
-			Entity: &model.Relation{
-				ID: 3, Info: negative(),
+			Entity: modeltest.WithInfo(&model.Relation{
+				ID: 3,
 				Members: []model.Member{
 					{ID: minID, Type: model.NODE, Role: utf8Text},
 					{ID: maxID, Type: model.WAY, Role: roleOuter},
 					{ID: minID, Type: model.RELATION, Role: "inner"},
 				},
-			},
+			}, negative()),
 		},
 		{
 			ID:     "R4",
 			Covers: "The maximum relation ID, and a member that is not in the file.",
-			Entity: &model.Relation{
-				ID: maxID, Info: full(),
+			Entity: modeltest.WithInfo(&model.Relation{
+				ID:      maxID,
 				Members: []model.Member{{ID: 999, Type: model.RELATION, Role: "parent"}},
-			},
+			}, full()),
 		},
 		{
 			ID:     "R5a",
 			Covers: "The first of two relations with the same ID. Nothing checks for duplicate IDs.",
-			Entity: &model.Relation{ID: 5, Info: zero(), Tags: map[string]string{keyCopy: "1"}},
+			Entity: modeltest.WithInfo(&model.Relation{ID: 5, Tags: model.Tags{{Key: keyCopy, Value: "1"}}}, zero()),
 		},
 		{
 			ID:     "R5b",
 			Covers: "The second of two relations with the same ID.",
-			Entity: &model.Relation{ID: 5, Info: zero(), Tags: map[string]string{keyCopy: "2"}},
+			Entity: modeltest.WithInfo(&model.Relation{ID: 5, Tags: model.Tags{{Key: keyCopy, Value: "2"}}}, zero()),
 		},
 
 		{
 			ID: "M1",
 			Covers: "A node after the relations. The block holds a second dense group, and the dense ID " +
 				"deltas of that group start from zero again.",
-			Entity: &model.Node{ID: 11, Info: full(), Tags: map[string]string{"after": "relations"}},
+			Entity: modeltest.WithInfo(&model.Node{ID: 11, Tags: model.Tags{{Key: "after", Value: "relations"}}}, full()),
 		},
 	}
 }
 
-func manyTags() map[string]string {
-	tags := map[string]string{
-		"name":    utf8Text,
-		"name:en": "Map",
-		"note":    "a value with spaces, commas, and = signs",
-		"empty":   "",
+func manyTags() model.Tags {
+	tags := model.Tags{
+		{Key: "empty", Value: ""},
 	}
 
 	for i := range 36 {
 		key := fmt.Sprintf("key%02d", i)
-		tags[key] = fmt.Sprintf("value%02d", i)
+		value := fmt.Sprintf("value%02d", i)
+		tags = append(tags, model.Tag{Key: key, Value: value})
 	}
+
+	tags = append(tags,
+		model.Tag{Key: "name", Value: utf8Text},
+		model.Tag{Key: "name:en", Value: "Map"},
+		model.Tag{Key: "note", Value: "a value with spaces, commas, and = signs"},
+	)
 
 	return tags
 }
