@@ -5,31 +5,347 @@ package decoder
 
 import (
 	"fmt"
+	"slices"
+	"sync"
 	"time"
 
-	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/encoding/protowire"
 
 	"m4o.io/pbf/v2/internal/pb"
 	"m4o.io/pbf/v2/model"
 )
 
-func parsePrimitiveBlock(buf []byte) ([]model.Entity, error) {
-	blk := &pb.PrimitiveBlock{}
-	if err := proto.Unmarshal(buf, blk); err != nil {
+// scratchPool holds idle scratch values.
+var scratchPool = sync.Pool{
+	New: func() any { return new(scratch) },
+}
+
+// parsePrimitiveBlock decodes the entities of one encoded PrimitiveBlock. It
+// returns an error for each block that proto.Unmarshal rejects. If the decode
+// panics, parsePrimitiveBlock returns the error of validatePrimitiveBlock for
+// buf. If validatePrimitiveBlock returns nil, parsePrimitiveBlock panics again.
+func parsePrimitiveBlock(buf []byte) (entities []model.Entity, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			verr := validatePrimitiveBlock(buf)
+			if verr == nil {
+				panic(r)
+			}
+
+			entities, err = nil, fmt.Errorf("unable to unmarshal primitive block: %w", verr)
+		}
+	}()
+
+	entities, err = decodePrimitiveBlock(buf)
+	if err != nil {
 		return nil, fmt.Errorf("unable to unmarshal primitive block: %w", err)
 	}
 
-	c := newBlockContext(blk)
+	return entities, nil
+}
+
+// decodePrimitiveBlock decodes the entities of one encoded PrimitiveBlock. It
+// returns an error for each block that proto.Unmarshal rejects.
+func decodePrimitiveBlock(buf []byte) ([]model.Entity, error) {
+	s := scratchPool.Get().(*scratch) //nolint:forcetypeassert // The pool holds only scratch values.
+	defer s.release()
+
+	c, groups, err := s.decodeBlockFields(buf)
+	if err != nil {
+		return nil, err
+	}
 
 	entities := make([]model.Entity, 0)
-	for _, pg := range blk.GetPrimitivegroup() {
-		entities = append(entities, c.decodeNodes(pg.GetNodes())...)
-		entities = append(entities, c.decodeDenseNodes(pg.GetDense())...)
-		entities = append(entities, c.decodeWays(pg.GetWays())...)
-		entities = append(entities, c.decodeRelations(pg.GetRelations())...)
+	for _, group := range groups {
+		entities, err = c.decodeGroup(s, entities, group)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	return entities, nil
+}
+
+// scratch holds the buffers that parsePrimitiveBlock fills while it reads one
+// block. No entity refers to the memory of a scratch value.
+type scratch struct {
+	strings []string
+
+	// These buffers hold the fields of the dense nodes of one group.
+	ids        []int64
+	lats       []int64
+	lons       []int64
+	keysVals   []int32
+	versions   []int32
+	timestamps []int64
+	changesets []int64
+	uids       []model.UID
+	userSids   []int32
+	visibles   []bool
+
+	// These buffers hold the fields of one node, way, or relation.
+	keys     []uint32
+	vals     []uint32
+	info     info
+	refs     []int64
+	rolesSid []int32
+	memids   []int64
+	types    []int32
+
+	// These buffers hold the encoded ways and relations of one group.
+	ways      [][]byte
+	relations [][]byte
+}
+
+// release clears the strings and the encoded messages that s refers to. Then
+// release puts s back in the pool.
+func (s *scratch) release() {
+	clear(s.strings[:cap(s.strings)])
+	clear(s.ways[:cap(s.ways)])
+	clear(s.relations[:cap(s.relations)])
+
+	scratchPool.Put(s)
+}
+
+// decodeBlockFields reads the string table and the scalar fields of a
+// PrimitiveBlock. It returns them with the encoded primitive groups of the
+// block.
+func (s *scratch) decodeBlockFields(b []byte) (*blockContext, [][]byte, error) {
+	c := &blockContext{granularity: defaultGranularity, dateGranularity: defaultDateGranularity}
+
+	var (
+		groups   [][]byte
+		hasTable bool
+	)
+
+	s.strings = s.strings[:0]
+
+	for len(b) > 0 {
+		var (
+			f   wireField
+			err error
+		)
+
+		f, b, err = consumeField(b)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		switch {
+		case f.typ == protowire.VarintType:
+			c.setScalar(f)
+		case f.typ == protowire.BytesType && f.num == blockStringTable:
+			err = s.appendStrings(f.bytes)
+			hasTable = true
+		case f.typ == protowire.BytesType && f.num == blockGroup:
+			groups = append(groups, f.bytes)
+		}
+
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
+	if !hasTable {
+		return nil, nil, fmt.Errorf("%s: %w", primitiveBlockSpec.name, errRequiredField)
+	}
+
+	c.strings = s.strings
+
+	return c, groups, nil
+}
+
+// appendStrings appends the strings of a StringTable to s.strings.
+func (s *scratch) appendStrings(b []byte) error {
+	for len(b) > 0 {
+		var (
+			f   wireField
+			err error
+		)
+
+		f, b, err = consumeField(b)
+		if err != nil {
+			return err
+		}
+
+		if f.num == stringTableS && f.typ == protowire.BytesType {
+			s.strings = append(s.strings, string(f.bytes))
+		}
+	}
+
+	return nil
+}
+
+// resetEntity empties the fields of one node, way, or relation in s.
+func (s *scratch) resetEntity() {
+	s.keys = s.keys[:0]
+	s.vals = s.vals[:0]
+	s.info = info{}
+}
+
+// decodeEntityField reads f into s if f is the keys, the vals, or the info
+// field of a node, a way, or a relation. Otherwise it does nothing.
+func (s *scratch) decodeEntityField(f wireField) error {
+	var err error
+
+	switch {
+	case f.num == entityKeys && isVarints(f.typ):
+		s.keys, err = appendUint32s(s.keys, f)
+	case f.num == entityVals && isVarints(f.typ):
+		s.vals, err = appendUint32s(s.vals, f)
+	case f.num == entityInfo && f.typ == protowire.BytesType:
+		err = s.info.merge(f.bytes)
+	}
+
+	return err
+}
+
+// resetDense empties the dense node fields of s.
+func (s *scratch) resetDense() {
+	s.ids = s.ids[:0]
+	s.lats = s.lats[:0]
+	s.lons = s.lons[:0]
+	s.keysVals = s.keysVals[:0]
+	s.versions = s.versions[:0]
+	s.timestamps = s.timestamps[:0]
+	s.changesets = s.changesets[:0]
+	s.uids = s.uids[:0]
+	s.userSids = s.userSids[:0]
+	s.visibles = s.visibles[:0]
+}
+
+// appendDenseNodes appends the fields of a DenseNodes to the dense node fields
+// of s.
+func (s *scratch) appendDenseNodes(b []byte) error {
+	for len(b) > 0 {
+		var (
+			f   wireField
+			err error
+		)
+
+		f, b, err = consumeField(b)
+		if err != nil {
+			return err
+		}
+
+		switch {
+		case f.num == denseID && isVarints(f.typ):
+			s.ids, err = appendSint64s(s.ids, f)
+		case f.num == denseInfo && f.typ == protowire.BytesType:
+			err = s.appendDenseInfo(f.bytes)
+		case f.num == denseLat && isVarints(f.typ):
+			s.lats, err = appendSint64s(s.lats, f)
+		case f.num == denseLon && isVarints(f.typ):
+			s.lons, err = appendSint64s(s.lons, f)
+		case f.num == denseKeysVals && isVarints(f.typ):
+			s.keysVals, err = appendInt32s(s.keysVals, f)
+		}
+
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// appendDenseInfo appends the fields of a DenseInfo to the dense node fields of
+// s.
+func (s *scratch) appendDenseInfo(b []byte) error {
+	for len(b) > 0 {
+		var (
+			f   wireField
+			err error
+		)
+
+		f, b, err = consumeField(b)
+		if err != nil {
+			return err
+		}
+
+		if !isVarints(f.typ) {
+			continue
+		}
+
+		switch f.num {
+		case infoVersion:
+			s.versions, err = appendInt32s(s.versions, f)
+		case infoTimestamp:
+			s.timestamps, err = appendSint64s(s.timestamps, f)
+		case infoChangeset:
+			s.changesets, err = appendSint64s(s.changesets, f)
+		case infoUID:
+			s.uids, err = appendUIDs(s.uids, f)
+		case infoUserSid:
+			s.userSids, err = appendSint32s(s.userSids, f)
+		case infoVisible:
+			s.visibles, err = appendBools(s.visibles, f)
+		default:
+			// The field is not a field of DenseInfo.
+		}
+
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// info holds the fields of one Info message.
+type info struct {
+	present    bool
+	version    int32
+	timestamp  int64
+	changeset  int64
+	uid        int32
+	userSid    uint32
+	visible    bool
+	hasVisible bool
+}
+
+// merge reads the fields of an Info into i. A field that b holds replaces the
+// value that i holds.
+func (i *info) merge(b []byte) error {
+	if !i.present {
+		*i = info{present: true, version: defaultVersion}
+	}
+
+	for len(b) > 0 {
+		var (
+			f   wireField
+			err error
+		)
+
+		f, b, err = consumeField(b)
+		if err != nil {
+			return err
+		}
+
+		if f.typ != protowire.VarintType {
+			continue
+		}
+
+		switch f.num {
+		case infoVersion:
+			i.version = int32(f.varint) //nolint:gosec // An int32 field keeps the low 32 bits.
+		case infoTimestamp:
+			i.timestamp = int64(f.varint) //nolint:gosec // An int64 field keeps all 64 bits.
+		case infoChangeset:
+			i.changeset = int64(f.varint) //nolint:gosec // An int64 field keeps all 64 bits.
+		case infoUID:
+			i.uid = int32(f.varint) //nolint:gosec // An int32 field keeps the low 32 bits.
+		case infoUserSid:
+			i.userSid = uint32(f.varint) //nolint:gosec // A uint32 field keeps the low 32 bits.
+		case infoVisible:
+			i.visible = protowire.DecodeBool(f.varint)
+			i.hasVisible = true
+		default:
+			// The field is not a field of Info.
+		}
+	}
+
+	return nil
 }
 
 type blockContext struct {
@@ -40,113 +356,301 @@ type blockContext struct {
 	dateGranularity int32
 }
 
-func newBlockContext(block *pb.PrimitiveBlock) *blockContext {
-	return &blockContext{
-		strings:         block.GetStringtable().GetS(),
-		granularity:     block.GetGranularity(),
-		latOffset:       block.GetLatOffset(),
-		lonOffset:       block.GetLonOffset(),
-		dateGranularity: block.GetDateGranularity(),
+// setScalar reads the varint field f of a PrimitiveBlock into c.
+func (c *blockContext) setScalar(f wireField) {
+	switch f.num {
+	case blockGranularity:
+		c.granularity = int32(f.varint) //nolint:gosec // An int32 field keeps the low 32 bits.
+	case blockDateGranularity:
+		c.dateGranularity = int32(f.varint) //nolint:gosec // An int32 field keeps the low 32 bits.
+	case blockLatOffset:
+		c.latOffset = int64(f.varint) //nolint:gosec // An int64 field keeps all 64 bits.
+	case blockLonOffset:
+		c.lonOffset = int64(f.varint) //nolint:gosec // An int64 field keeps all 64 bits.
+	default:
+		// The field is not a scalar field of PrimitiveBlock.
 	}
 }
 
-func (c *blockContext) decodeNodes(nodes []*pb.Node) (entities []model.Entity) {
-	entities = make([]model.Entity, len(nodes))
+// decodeGroup appends the entities of a PrimitiveGroup to entities. The nodes
+// come first, then the dense nodes, then the ways, then the relations.
+func (c *blockContext) decodeGroup(s *scratch, entities []model.Entity, b []byte) ([]model.Entity, error) {
+	s.resetDense()
+	s.ways = s.ways[:0]
+	s.relations = s.relations[:0]
 
-	for i, node := range nodes {
-		entities[i] = &model.Node{
-			ID:   model.ID(node.GetId()),
-			Tags: c.decodeTags(node.GetKeys(), node.GetVals()),
-			Info: c.decodeInfo(node.GetInfo()),
-			Lat:  model.ToDegrees(c.latOffset, c.granularity, node.GetLat()),
-			Lon:  model.ToDegrees(c.lonOffset, c.granularity, node.GetLon()),
+	for len(b) > 0 {
+		var (
+			f   wireField
+			err error
+		)
+
+		f, b, err = consumeField(b)
+		if err != nil {
+			return nil, err
+		}
+
+		if f.typ != protowire.BytesType {
+			continue
+		}
+
+		switch f.num {
+		case groupNodes:
+			var node *model.Node
+
+			node, err = c.decodeNode(s, f.bytes)
+			entities = append(entities, node)
+		case groupDense:
+			err = s.appendDenseNodes(f.bytes)
+		case groupWays:
+			s.ways = append(s.ways, f.bytes)
+		case groupRelations:
+			s.relations = append(s.relations, f.bytes)
+		case groupChangeSets:
+			err = validateMessage(&changeSetSpec, f.bytes)
+		default:
+			// The field is not a field of PrimitiveGroup.
+		}
+
+		if err != nil {
+			return nil, err
 		}
 	}
 
-	return entities
+	entities = c.decodeDenseNodes(s, entities)
+
+	return c.decodeWaysAndRelations(s, entities)
 }
 
-func (c *blockContext) decodeDenseNodes(nodes *pb.DenseNodes) []model.Entity {
-	ids := nodes.GetId()
-	entities := make([]model.Entity, len(ids))
+// decodeWaysAndRelations appends the ways and the relations of s to entities.
+func (c *blockContext) decodeWaysAndRelations(s *scratch, entities []model.Entity) ([]model.Entity, error) {
+	for _, b := range s.ways {
+		way, err := c.decodeWay(s, b)
+		if err != nil {
+			return nil, err
+		}
 
-	tic := c.newTagsContext(nodes.GetKeysVals())
-	dic := c.newDenseInfoContext(nodes.GetDenseinfo())
-	lats := nodes.GetLat()
-	lons := nodes.GetLon()
+		entities = append(entities, way)
+	}
+
+	for _, b := range s.relations {
+		relation, err := c.decodeRelation(s, b)
+		if err != nil {
+			return nil, err
+		}
+
+		entities = append(entities, relation)
+	}
+
+	return entities, nil
+}
+
+// decodeNode decodes a Node.
+func (c *blockContext) decodeNode(s *scratch, b []byte) (*model.Node, error) {
+	const required = 1<<entityID | 1<<nodeLat | 1<<nodeLon
+
+	var (
+		id, lat, lon int64
+		seen         uint32
+	)
+
+	s.resetEntity()
+
+	for len(b) > 0 {
+		var (
+			f   wireField
+			err error
+		)
+
+		f, b, err = consumeField(b)
+		if err != nil {
+			return nil, err
+		}
+
+		switch {
+		case f.typ == protowire.VarintType && f.num == entityID:
+			id = protowire.DecodeZigZag(f.varint)
+			seen |= 1 << entityID
+		case f.typ == protowire.VarintType && f.num == nodeLat:
+			lat = protowire.DecodeZigZag(f.varint)
+			seen |= 1 << nodeLat
+		case f.typ == protowire.VarintType && f.num == nodeLon:
+			lon = protowire.DecodeZigZag(f.varint)
+			seen |= 1 << nodeLon
+		default:
+			err = s.decodeEntityField(f)
+		}
+
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if seen != required {
+		return nil, fmt.Errorf("%s: %w", nodeSpec.name, errRequiredField)
+	}
+
+	return &model.Node{
+		ID:   model.ID(id),
+		Tags: c.decodeTags(s.keys, s.vals),
+		Info: c.decodeInfo(&s.info),
+		Lat:  model.ToDegrees(c.latOffset, c.granularity, lat),
+		Lon:  model.ToDegrees(c.lonOffset, c.granularity, lon),
+	}, nil
+}
+
+// decodeDenseNodes appends the dense nodes that the dense node fields of s
+// hold to entities.
+func (c *blockContext) decodeDenseNodes(s *scratch, entities []model.Entity) []model.Entity {
+	entities = slices.Grow(entities, len(s.ids))
+
+	tic := c.newTagsContext(s.keysVals)
+	dic := c.newDenseInfoContext(s)
 
 	var id, lat, lon int64
-	for i := range ids {
-		id += ids[i]
-		lat += lats[i]
-		lon += lons[i]
+	for i := range s.ids {
+		id += s.ids[i]
+		lat += s.lats[i]
+		lon += s.lons[i]
 
-		entities[i] = &model.Node{
+		entities = append(entities, &model.Node{
 			ID:   model.ID(id),
 			Tags: tic.decodeTags(),
 			Info: dic.decodeInfo(i),
 			Lat:  model.ToDegrees(c.latOffset, c.granularity, lat),
 			Lon:  model.ToDegrees(c.lonOffset, c.granularity, lon),
-		}
+		})
 	}
 
 	return entities
 }
 
-func (c *blockContext) decodeWays(nodes []*pb.Way) []model.Entity {
-	entities := make([]model.Entity, len(nodes))
+// decodeWay decodes a Way.
+func (c *blockContext) decodeWay(s *scratch, b []byte) (*model.Way, error) {
+	var (
+		id    int64
+		hasID bool
+	)
 
-	for i, node := range nodes {
-		refs := node.GetRefs()
-		nodeIDs := make([]model.ID, len(refs))
+	s.resetEntity()
+	s.refs = s.refs[:0]
 
-		var nodeID int64
+	for len(b) > 0 {
+		var (
+			f   wireField
+			err error
+		)
 
-		for j, delta := range refs {
-			nodeID = delta + nodeID
-			nodeIDs[j] = model.ID(nodeID)
+		f, b, err = consumeField(b)
+		if err != nil {
+			return nil, err
 		}
 
-		entities[i] = &model.Way{
-			ID:      model.ID(node.GetId()),
-			Tags:    c.decodeTags(node.GetKeys(), node.GetVals()),
-			NodeIDs: nodeIDs,
-			Info:    c.decodeInfo(node.GetInfo()),
+		switch {
+		case f.typ == protowire.VarintType && f.num == entityID:
+			id, hasID = int64(f.varint), true //nolint:gosec // An int64 field keeps all 64 bits.
+		case f.num == wayRefs && isVarints(f.typ):
+			s.refs, err = appendSint64s(s.refs, f)
+		case f.typ == protowire.BytesType && (f.num == wayLat || f.num == wayLon):
+			if !validVarints(f.bytes) {
+				err = errPackedField
+			}
+		default:
+			err = s.decodeEntityField(f)
+		}
+
+		if err != nil {
+			return nil, err
 		}
 	}
 
-	return entities
+	if !hasID {
+		return nil, fmt.Errorf("%s: %w", waySpec.name, errRequiredField)
+	}
+
+	nodeIDs := make([]model.ID, len(s.refs))
+
+	var nodeID int64
+
+	for j, delta := range s.refs {
+		nodeID = delta + nodeID
+		nodeIDs[j] = model.ID(nodeID)
+	}
+
+	return &model.Way{
+		ID:      model.ID(id),
+		Tags:    c.decodeTags(s.keys, s.vals),
+		NodeIDs: nodeIDs,
+		Info:    c.decodeInfo(&s.info),
+	}, nil
 }
 
-func (c *blockContext) decodeRelations(nodes []*pb.Relation) []model.Entity {
-	entities := make([]model.Entity, len(nodes))
+// decodeRelation decodes a Relation.
+func (c *blockContext) decodeRelation(s *scratch, b []byte) (*model.Relation, error) {
+	var (
+		id    int64
+		hasID bool
+	)
 
-	for i, node := range nodes {
-		entities[i] = &model.Relation{
-			ID:      model.ID(node.GetId()),
-			Tags:    c.decodeTags(node.GetKeys(), node.GetVals()),
-			Info:    c.decodeInfo(node.GetInfo()),
-			Members: c.decodeMembers(node),
+	s.resetEntity()
+	s.rolesSid = s.rolesSid[:0]
+	s.memids = s.memids[:0]
+	s.types = s.types[:0]
+
+	for len(b) > 0 {
+		var (
+			f   wireField
+			err error
+		)
+
+		f, b, err = consumeField(b)
+		if err != nil {
+			return nil, err
+		}
+
+		switch {
+		case f.typ == protowire.VarintType && f.num == entityID:
+			id, hasID = int64(f.varint), true //nolint:gosec // An int64 field keeps all 64 bits.
+		case f.num == relationRolesSid && isVarints(f.typ):
+			s.rolesSid, err = appendInt32s(s.rolesSid, f)
+		case f.num == relationMemids && isVarints(f.typ):
+			s.memids, err = appendSint64s(s.memids, f)
+		case f.num == relationTypes && isVarints(f.typ):
+			s.types, err = appendInt32s(s.types, f)
+		default:
+			err = s.decodeEntityField(f)
+		}
+
+		if err != nil {
+			return nil, err
 		}
 	}
 
-	return entities
+	if !hasID {
+		return nil, fmt.Errorf("%s: %w", relationSpec.name, errRequiredField)
+	}
+
+	return &model.Relation{
+		ID:      model.ID(id),
+		Tags:    c.decodeTags(s.keys, s.vals),
+		Info:    c.decodeInfo(&s.info),
+		Members: c.decodeMembers(s),
+	}, nil
 }
 
-func (c *blockContext) decodeMembers(node *pb.Relation) []model.Member {
-	memids := node.GetMemids()
-	memtypes := node.GetTypes()
-	memroles := node.GetRolesSid()
-	members := make([]model.Member, len(memids))
+// decodeMembers decodes the members of the relation that the relation fields
+// of s hold.
+func (c *blockContext) decodeMembers(s *scratch) []model.Member {
+	members := make([]model.Member, len(s.memids))
 
 	var memid int64
 
-	for i := range memids {
-		memid = memids[i] + memid
+	for i := range s.memids {
+		memid = s.memids[i] + memid
 		members[i] = model.Member{
 			ID:   model.ID(memid),
-			Type: decodeMemberType(memtypes[i]),
-			Role: c.strings[memroles[i]],
+			Type: decodeMemberType(pb.Relation_MemberType(s.types[i])),
+			Role: c.strings[s.rolesSid[i]],
 		}
 	}
 
@@ -163,48 +667,50 @@ func (c *blockContext) decodeTags(keyIDs, valIDs []uint32) map[string]string {
 	return tags
 }
 
-func (c *blockContext) decodeInfo(info *pb.Info) *model.Info {
+func (c *blockContext) decodeInfo(src *info) *model.Info {
 	i := &model.Info{Visible: true}
-	if info != nil {
-		i.Version = info.GetVersion()
-		i.Timestamp = toTimestamp(c.dateGranularity, info.GetTimestamp())
-		i.Changeset = info.GetChangeset()
-		i.UID = model.UID(info.GetUid())
+	if src.present {
+		i.Version = src.version
+		i.Timestamp = toTimestamp(c.dateGranularity, src.timestamp)
+		i.Changeset = src.changeset
+		i.UID = model.UID(src.uid)
 
-		i.User = c.strings[info.GetUserSid()]
+		i.User = c.strings[src.userSid]
 
-		if info.Visible != nil {
-			i.Visible = info.GetVisible()
+		if src.hasVisible {
+			i.Visible = src.visible
 		}
 	}
 
 	return i
 }
 
-func (c *blockContext) newDenseInfoContext(di *pb.DenseInfo) *denseInfoContext {
-	uids := make([]model.UID, len(di.GetUid()))
-	for i, uid := range di.GetUid() {
-		uids[i] = model.UID(uid)
-	}
-
+func (c *blockContext) newDenseInfoContext(s *scratch) *denseInfoContext {
 	dic := &denseInfoContext{
 		dateGranularity: c.dateGranularity,
 		strings:         c.strings,
-		versions:        di.GetVersion(),
-		uids:            uids,
-		timestamps:      di.GetTimestamp(),
-		changesets:      di.GetChangeset(),
-		userSids:        di.GetUserSid(),
+		versions:        s.versions,
+		uids:            s.uids,
+		timestamps:      s.timestamps,
+		changesets:      s.changesets,
+		userSids:        s.userSids,
 	}
 
-	visibilities := di.GetVisible()
-	if visibilities != nil && len(visibilities) == 0 {
-		dic.visibilities = nil
-	} else {
-		dic.visibilities = visibilities
+	if len(s.visibles) != 0 {
+		dic.visibilities = s.visibles
 	}
 
 	return dic
+}
+
+func (c *blockContext) newTagsContext(keyVals []int32) *tagsContext {
+	tc := &tagsContext{strings: c.strings}
+
+	if len(keyVals) != 0 {
+		tc.keyVals = keyVals
+	}
+
+	return tc
 }
 
 type denseInfoContext struct {
@@ -252,16 +758,6 @@ type tagsContext struct {
 	strings []string
 	i       int
 	keyVals []int32
-}
-
-func (c *blockContext) newTagsContext(keyVals []int32) *tagsContext {
-	tc := &tagsContext{strings: c.strings}
-
-	if len(keyVals) != 0 {
-		tc.keyVals = keyVals
-	}
-
-	return tc
 }
 
 func (tic *tagsContext) decodeTags() map[string]string {
