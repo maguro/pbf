@@ -13,6 +13,7 @@ are intended to preserve design rationale for future maintainers and reviewers.
 | [ADR-001](ADR-001-encoder-keeps-caller-order.md) | The Encoder Keeps the Caller's Entity Order | Accepted |
 | [ADR-002](ADR-002-decoder-reads-blocks-from-wire-format.md) | The Decoder Reads Primitive Blocks from the Wire Format | Proposed |
 | [ADR-003](ADR-003-decoder-gives-workers-one-blob-at-a-time.md) | The Decoder Gives Each Worker One Blob at a Time | Proposed |
+| [ADR-004](ADR-004-entities-hold-info-by-value-and-tags-in-a-slice.md) | Entities Hold Their Info by Value and Their Tags in a Slice | Proposed |
 
 ## Conventions
 
