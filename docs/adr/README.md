@@ -11,6 +11,7 @@ are intended to preserve design rationale for future maintainers and reviewers.
 | ADR | Title | Status |
 | --- | --- | --- |
 | [ADR-001](ADR-001-encoder-keeps-caller-order.md) | The Encoder Keeps the Caller's Entity Order | Accepted |
+| [ADR-002](ADR-002-decoder-reads-blocks-from-wire-format.md) | The Decoder Reads Primitive Blocks from the Wire Format | Proposed |
 
 ## Conventions
 
