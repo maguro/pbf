@@ -228,6 +228,117 @@ func TestParsePrimitiveBlockSkipsChangeSets(t *testing.T) {
 	assert.Equal(t, model.ID(42), entities[0].GetID())
 }
 
+// TestParsePrimitiveBlockRejectsStringIndex decodes a primitive block that
+// has a string index outside the string table. The decoder returns an error.
+// A signed index can be negative.
+func TestParsePrimitiveBlockRejectsStringIndex(t *testing.T) {
+	const outOfRange uint64 = 5
+
+	// negative is the protobuf varint for an int32 value of -1.
+	const negative = ^uint64(0)
+
+	tests := []struct {
+		name  string
+		group []byte
+		strs  int
+	}{
+		{
+			name: "key",
+			group: field(1, message( // nodes
+				varint(1, protowire.EncodeZigZag(1)), // id
+				field(2, packedVarint(outOfRange)),   // keys
+				field(3, packedVarint(0)),            // vals
+				varint(8, 0),                         // lat
+				varint(9, 0),                         // lon
+			)),
+		},
+		{
+			name: "value",
+			group: field(1, message( // nodes
+				varint(1, protowire.EncodeZigZag(1)), // id
+				field(2, packedVarint(0)),            // keys
+				field(3, packedVarint(outOfRange)),   // vals
+				varint(8, 0),                         // lat
+				varint(9, 0),                         // lon
+			)),
+		},
+		{
+			name: "role",
+			group: field(4, message( // relations
+				varint(1, 1),                     // id
+				field(8, packedVarint(negative)), // roles_sid
+				field(9, packedZigZag(1)),        // memids
+				field(10, packedVarint(0)),       // types: NODE
+			)),
+		},
+		{
+			name: "user_sid",
+			group: field(1, message( // nodes
+				varint(1, protowire.EncodeZigZag(1)), // id
+				field(4, varint(5, outOfRange)),      // info.user_sid
+				varint(8, 0),                         // lat
+				varint(9, 0),                         // lon
+			)),
+		},
+		{
+			name: "dense user_sid",
+			group: field(2, message( // dense
+				field(1, packedZigZag(1)), // id
+				field(5, message( // denseinfo
+					field(1, packedVarint(1)),  // version
+					field(2, packedZigZag(0)),  // timestamp
+					field(3, packedZigZag(0)),  // changeset
+					field(4, packedZigZag(0)),  // uid
+					field(5, packedZigZag(-1)), // user_sid
+				)),
+				field(8, packedZigZag(0)), // lat
+				field(9, packedZigZag(0)), // lon
+			)),
+		},
+		{
+			name: "dense tags",
+			group: field(2, message( // dense
+				field(1, packedZigZag(1)),        // id
+				field(8, packedZigZag(0)),        // lat
+				field(9, packedZigZag(0)),        // lon
+				field(10, packedVarint(5, 0, 0)), // keys_vals: key, value, end
+			)),
+		},
+		{
+			name: "dense tag value",
+			strs: 2,
+			group: field(2, message( // dense
+				field(1, packedZigZag(1)),               // id
+				field(8, packedZigZag(0)),               // lat
+				field(9, packedZigZag(0)),               // lon
+				field(10, packedVarint(1, negative, 0)), // keys_vals: key, value, end
+			)),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			n := tc.strs
+			if n == 0 {
+				n = 1
+			}
+
+			var table []byte
+			for range n {
+				table = append(table, field(1, nil)...) // empty string
+			}
+
+			block := message(
+				field(1, table),    // stringtable
+				field(2, tc.group), // primitivegroup
+			)
+
+			_, err := parsePrimitiveBlock(block)
+			require.ErrorIs(t, err, errStringIndex)
+		})
+	}
+}
+
 func message(fields ...[]byte) []byte {
 	var b []byte
 	for _, f := range fields {
