@@ -4,6 +4,7 @@
 package decoder
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -14,6 +15,9 @@ import (
 	"m4o.io/pbf/v2/internal/pb"
 	"m4o.io/pbf/v2/model"
 )
+
+// errStringIndex is the error for a string index outside the string table.
+var errStringIndex = errors.New("string table index out of range")
 
 // scratchPool holds idle scratch values.
 var scratchPool = sync.Pool{
@@ -195,6 +199,25 @@ func (s *scratch) decodeEntityField(f wireField) error {
 		s.vals, err = appendUint32s(s.vals, f)
 	case f.num == entityInfo && f.typ == protowire.BytesType:
 		err = s.info.merge(f.bytes)
+	}
+
+	return err
+}
+
+// decodeRelationField reads f into s if f is a field of a relation other than
+// its id. Otherwise it does nothing.
+func (s *scratch) decodeRelationField(f wireField) error {
+	var err error
+
+	switch {
+	case f.num == relationRolesSid && isVarints(f.typ):
+		s.rolesSid, err = appendInt32s(s.rolesSid, f)
+	case f.num == relationMemids && isVarints(f.typ):
+		s.memids, err = appendSint64s(s.memids, f)
+	case f.num == relationTypes && isVarints(f.typ):
+		s.types, err = appendInt32s(s.types, f)
+	default:
+		err = s.decodeEntityField(f)
 	}
 
 	return err
@@ -417,7 +440,10 @@ func (c *blockContext) decodeGroup(s *scratch, entities []model.Entity, b []byte
 		}
 	}
 
-	entities = c.decodeDenseNodes(s, entities)
+	entities, err := c.decodeDenseNodes(s, entities)
+	if err != nil {
+		return nil, err
+	}
 
 	return c.decodeWaysAndRelations(s, entities)
 }
@@ -490,14 +516,19 @@ func (c *blockContext) decodeNode(s *scratch, b []byte) (*model.Node, error) {
 		return nil, fmt.Errorf("%s: %w", nodeSpec.name, errRequiredField)
 	}
 
+	tags, err := c.decodeTags(s.keys, s.vals)
+	if err != nil {
+		return nil, err
+	}
+
 	n := &model.Node{
 		ID:   model.ID(id),
-		Tags: c.decodeTags(s.keys, s.vals),
+		Tags: tags,
 		Lat:  model.ToDegrees(c.latOffset, c.granularity, lat),
 		Lon:  model.ToDegrees(c.lonOffset, c.granularity, lon),
 	}
-	if s.info.present {
-		n.SetInfo(c.decodeInfo(&s.info))
+	if err := c.setInfo(n, &s.info); err != nil {
+		return nil, err
 	}
 
 	return n, nil
@@ -505,7 +536,7 @@ func (c *blockContext) decodeNode(s *scratch, b []byte) (*model.Node, error) {
 
 // decodeDenseNodes appends the dense nodes that the dense node fields of s
 // hold to entities.
-func (c *blockContext) decodeDenseNodes(s *scratch, entities []model.Entity) []model.Entity {
+func (c *blockContext) decodeDenseNodes(s *scratch, entities []model.Entity) ([]model.Entity, error) {
 	entities = slices.Grow(entities, len(s.ids))
 
 	tic := c.newTagsContext(s.keysVals)
@@ -517,18 +548,28 @@ func (c *blockContext) decodeDenseNodes(s *scratch, entities []model.Entity) []m
 		lat += s.lats[i]
 		lon += s.lons[i]
 
+		tags, err := tic.decodeTags()
+		if err != nil {
+			return nil, err
+		}
+
+		info, err := dic.decodeInfo(i)
+		if err != nil {
+			return nil, err
+		}
+
 		n := &model.Node{
 			ID:   model.ID(id),
-			Tags: tic.decodeTags(),
+			Tags: tags,
 			Lat:  model.ToDegrees(c.latOffset, c.granularity, lat),
 			Lon:  model.ToDegrees(c.lonOffset, c.granularity, lon),
 		}
-		n.SetInfo(dic.decodeInfo(i))
+		n.SetInfo(info)
 
 		entities = append(entities, n)
 	}
 
-	return entities
+	return entities, nil
 }
 
 // decodeWay decodes a Way.
@@ -574,22 +615,20 @@ func (c *blockContext) decodeWay(s *scratch, b []byte) (*model.Way, error) {
 		return nil, fmt.Errorf("%s: %w", waySpec.name, errRequiredField)
 	}
 
-	nodeIDs := make([]model.ID, len(s.refs))
+	nodeIDs := decodeNodeIDs(s.refs)
 
-	var nodeID int64
-
-	for j, delta := range s.refs {
-		nodeID = delta + nodeID
-		nodeIDs[j] = model.ID(nodeID)
+	tags, err := c.decodeTags(s.keys, s.vals)
+	if err != nil {
+		return nil, err
 	}
 
 	w := &model.Way{
 		ID:      model.ID(id),
-		Tags:    c.decodeTags(s.keys, s.vals),
+		Tags:    tags,
 		NodeIDs: nodeIDs,
 	}
-	if s.info.present {
-		w.SetInfo(c.decodeInfo(&s.info))
+	if err := c.setInfo(w, &s.info); err != nil {
+		return nil, err
 	}
 
 	return w, nil
@@ -621,14 +660,8 @@ func (c *blockContext) decodeRelation(s *scratch, b []byte) (*model.Relation, er
 		switch {
 		case f.typ == protowire.VarintType && f.num == entityID:
 			id, hasID = int64(f.varint), true //nolint:gosec // An int64 field keeps all 64 bits.
-		case f.num == relationRolesSid && isVarints(f.typ):
-			s.rolesSid, err = appendInt32s(s.rolesSid, f)
-		case f.num == relationMemids && isVarints(f.typ):
-			s.memids, err = appendSint64s(s.memids, f)
-		case f.num == relationTypes && isVarints(f.typ):
-			s.types, err = appendInt32s(s.types, f)
 		default:
-			err = s.decodeEntityField(f)
+			err = s.decodeRelationField(f)
 		}
 
 		if err != nil {
@@ -640,13 +673,23 @@ func (c *blockContext) decodeRelation(s *scratch, b []byte) (*model.Relation, er
 		return nil, fmt.Errorf("%s: %w", relationSpec.name, errRequiredField)
 	}
 
+	tags, err := c.decodeTags(s.keys, s.vals)
+	if err != nil {
+		return nil, err
+	}
+
+	members, err := c.decodeMembers(s)
+	if err != nil {
+		return nil, err
+	}
+
 	r := &model.Relation{
 		ID:      model.ID(id),
-		Tags:    c.decodeTags(s.keys, s.vals),
-		Members: c.decodeMembers(s),
+		Tags:    tags,
+		Members: members,
 	}
-	if s.info.present {
-		r.SetInfo(c.decodeInfo(&s.info))
+	if err := c.setInfo(r, &s.info); err != nil {
+		return nil, err
 	}
 
 	return r, nil
@@ -654,43 +697,80 @@ func (c *blockContext) decodeRelation(s *scratch, b []byte) (*model.Relation, er
 
 // decodeMembers decodes the members of the relation that the relation fields
 // of s hold.
-func (c *blockContext) decodeMembers(s *scratch) []model.Member {
+func (c *blockContext) decodeMembers(s *scratch) ([]model.Member, error) {
 	members := make([]model.Member, len(s.memids))
 
 	var memid int64
 
 	for i := range s.memids {
 		memid = s.memids[i] + memid
+
+		role, err := stringAt(c.strings, s.rolesSid[i])
+		if err != nil {
+			return nil, err
+		}
+
 		members[i] = model.Member{
 			ID:   model.ID(memid),
 			Type: decodeMemberType(pb.Relation_MemberType(s.types[i])),
-			Role: c.strings[s.rolesSid[i]],
+			Role: role,
 		}
 	}
 
-	return members
+	return members, nil
 }
 
-func (c *blockContext) decodeTags(keyIDs, valIDs []uint32) model.Tags {
-	if len(keyIDs) == 0 {
+// setInfo sets the Info of e from src. It does nothing if src is not present.
+func (c *blockContext) setInfo(e interface{ SetInfo(info model.Info) }, src *info) error {
+	if !src.present {
 		return nil
+	}
+
+	i, err := c.decodeInfo(src)
+	if err != nil {
+		return err
+	}
+
+	e.SetInfo(i)
+
+	return nil
+}
+
+func (c *blockContext) decodeTags(keyIDs, valIDs []uint32) (model.Tags, error) {
+	if len(keyIDs) == 0 {
+		return nil, nil
 	}
 
 	tags := make(model.Tags, len(keyIDs))
 	for i, keyID := range keyIDs {
-		tags[i] = model.Tag{Key: c.strings[keyID], Value: c.strings[valIDs[i]]}
+		key, err := stringAt(c.strings, keyID)
+		if err != nil {
+			return nil, err
+		}
+
+		val, err := stringAt(c.strings, valIDs[i])
+		if err != nil {
+			return nil, err
+		}
+
+		tags[i] = model.Tag{Key: key, Value: val}
 	}
 
-	return tags
+	return tags, nil
 }
 
-func (c *blockContext) decodeInfo(src *info) model.Info {
+func (c *blockContext) decodeInfo(src *info) (model.Info, error) {
+	user, err := stringAt(c.strings, src.userSid)
+	if err != nil {
+		return model.Info{}, err
+	}
+
 	i := model.Info{
 		Version:   src.version,
 		UID:       model.UID(src.uid),
 		Timestamp: toTimestamp(c.dateGranularity, src.timestamp),
 		Changeset: src.changeset,
-		User:      c.strings[src.userSid],
+		User:      user,
 		Visible:   true,
 	}
 
@@ -698,7 +778,7 @@ func (c *blockContext) decodeInfo(src *info) model.Info {
 		i.Visible = src.visible
 	}
 
-	return i
+	return i, nil
 }
 
 func (c *blockContext) newDenseInfoContext(s *scratch) *denseInfoContext {
@@ -746,19 +826,24 @@ type denseInfoContext struct {
 	visibilities    []bool
 }
 
-func (dic *denseInfoContext) decodeInfo(i int) model.Info {
+func (dic *denseInfoContext) decodeInfo(i int) (model.Info, error) {
 	dic.version += dic.versions[i]
 	dic.uid += dic.uids[i]
 	dic.timestamp += dic.timestamps[i]
 	dic.changeset += dic.changesets[i]
 	dic.userSid += dic.userSids[i]
 
+	user, err := stringAt(dic.strings, dic.userSid)
+	if err != nil {
+		return model.Info{}, err
+	}
+
 	info := model.Info{
 		Version:   dic.version,
 		UID:       dic.uid,
 		Timestamp: toTimestamp(dic.dateGranularity, dic.timestamp),
 		Changeset: dic.changeset,
-		User:      dic.strings[dic.userSid],
+		User:      user,
 	}
 
 	if dic.visibilities == nil {
@@ -767,7 +852,7 @@ func (dic *denseInfoContext) decodeInfo(i int) model.Info {
 		info.Visible = dic.visibilities[i]
 	}
 
-	return info
+	return info, nil
 }
 
 type tagsContext struct {
@@ -776,9 +861,9 @@ type tagsContext struct {
 	keyVals []int32
 }
 
-func (tic *tagsContext) decodeTags() model.Tags {
+func (tic *tagsContext) decodeTags() (model.Tags, error) {
 	if tic.keyVals == nil {
-		return nil
+		return nil, nil
 	}
 
 	start := tic.i
@@ -792,15 +877,39 @@ func (tic *tagsContext) decodeTags() model.Tags {
 	tic.i = end + 1
 
 	if n == 0 {
-		return nil
+		return nil, nil
 	}
 
 	tags := make(model.Tags, 0, n)
 	for i := start; i < end; i += 2 {
-		tags = append(tags, model.Tag{Key: tic.strings[tic.keyVals[i]], Value: tic.strings[tic.keyVals[i+1]]})
+		key, err := stringAt(tic.strings, tic.keyVals[i])
+		if err != nil {
+			return nil, err
+		}
+
+		val, err := stringAt(tic.strings, tic.keyVals[i+1])
+		if err != nil {
+			return nil, err
+		}
+
+		tags = append(tags, model.Tag{Key: key, Value: val})
 	}
 
-	return tags
+	return tags, nil
+}
+
+// decodeNodeIDs returns the node ids that the delta coded refs hold.
+func decodeNodeIDs(refs []int64) []model.ID {
+	nodeIDs := make([]model.ID, len(refs))
+
+	var nodeID int64
+
+	for i, delta := range refs {
+		nodeID = delta + nodeID
+		nodeIDs[i] = model.ID(nodeID)
+	}
+
+	return nodeIDs
 }
 
 // decodeMemberType converts protobuf enum Relation_MemberType to a EntityType.
@@ -821,4 +930,15 @@ func decodeMemberType(mt pb.Relation_MemberType) model.EntityType {
 // milliseconds, to a UTC timestamp of type Time.
 func toTimestamp(granularity int32, timestamp int64) time.Time {
 	return time.UnixMilli(timestamp * int64(granularity)).UTC()
+}
+
+// stringAt returns the string of table at index. It returns errStringIndex if
+// index is outside table.
+func stringAt[T int32 | uint32](table []string, index T) (string, error) {
+	i := int64(index)
+	if i < 0 || i >= int64(len(table)) {
+		return "", fmt.Errorf("%w: %d", errStringIndex, i)
+	}
+
+	return table[i], nil
 }
