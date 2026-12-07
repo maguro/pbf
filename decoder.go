@@ -36,8 +36,6 @@ func NewDecoder(ctx context.Context, r io.Reader, opts ...DecoderOption) (*Decod
 		opt(&cfg)
 	}
 
-	ctx, d.cancel = context.WithCancel(ctx)
-
 	hdr, err := decoder.LoadHeader(r)
 	if err != nil {
 		return nil, err
@@ -50,6 +48,8 @@ func NewDecoder(ctx context.Context, r io.Reader, opts ...DecoderOption) (*Decod
 	}
 
 	d.Header = hdr
+
+	ctx, d.cancel = context.WithCancel(ctx)
 
 	blobs := rill.FromSeq2(decoder.GenerateBlobReader(ctx, r))
 

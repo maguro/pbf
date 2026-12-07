@@ -11,9 +11,11 @@ import (
 	"os"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/goleak"
 
 	"m4o.io/pbf/v2/internal/encoder"
 	"m4o.io/pbf/v2/internal/modeltest"
@@ -123,5 +125,62 @@ func TestDecoderKeepsFileOrder(t *testing.T) {
 
 	for i, id := range got {
 		require.Equal(t, model.ID(i), id, "entity %d", i)
+	}
+}
+
+// doneOnlyContext is a context type that the context package does not
+// know. For each child of a doneOnlyContext, context.WithCancel starts a
+// goroutine. The goroutine stops when the caller cancels the child.
+type doneOnlyContext struct {
+	done chan struct{}
+}
+
+func (c doneOnlyContext) Deadline() (time.Time, bool) { return time.Time{}, false }
+func (c doneOnlyContext) Done() <-chan struct{}       { return c.done }
+func (c doneOnlyContext) Err() error {
+	select {
+	case <-c.done:
+		return context.Canceled
+	default:
+		return nil
+	}
+}
+func (c doneOnlyContext) Value(any) any { return nil }
+
+func TestNewDecoderFailureReleasesContext(t *testing.T) {
+	tests := []struct {
+		name string
+		in   func(t *testing.T) []byte
+	}{
+		{
+			name: "header read fails",
+			in:   func(*testing.T) []byte { return nil },
+		},
+		{
+			name: "unsupported required feature",
+			in: func(t *testing.T) []byte {
+				var encoded bytes.Buffer
+
+				enc, err := NewEncoder(&encoded, WithRequiredFeatures("Unknown-Feature-X"))
+				require.NoError(t, err)
+				enc.Close()
+
+				return encoded.Bytes()
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := tt.in(t)
+
+			parent := doneOnlyContext{done: make(chan struct{})}
+			defer close(parent.done)
+
+			defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+
+			_, err := NewDecoder(parent, bytes.NewReader(in))
+			require.Error(t, err)
+		})
 	}
 }
