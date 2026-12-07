@@ -128,11 +128,13 @@ func (d *Decoder) Decode() ([]Object, error) {
 	return decoded.Value, decoded.Error
 }
 
-// Close will cancel the background decoding pipeline.
+// Close cancels the background decoding pipeline. Close returns after the
+// pipeline stops. After Close returns, the decoder does not read from the
+// input stream. If a read from the input stream is in progress, Close waits
+// until that read returns.
 func (d *Decoder) Close() {
-	rill.DrainNB(d.Objects)
-
 	d.cancel()
+	rill.Drain(d.Objects)
 }
 
 func (d *Decoder) loadHeader(reader io.Reader) error {
