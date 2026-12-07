@@ -15,12 +15,16 @@
 package pbf
 
 import (
+	"errors"
+	"fmt"
 	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	"m4o.io/pbf/protobuf"
 )
+
+var errStringIndex = errors.New("string table index out of range")
 
 func parsePrimitiveBlock(buffer []byte) ([]Object, error) {
 	pb := &protobuf.PrimitiveBlock{}
@@ -32,32 +36,72 @@ func parsePrimitiveBlock(buffer []byte) ([]Object, error) {
 
 	elements := make([]Object, 0)
 	for _, pg := range pb.GetPrimitivegroup() {
-		elements = append(elements, c.decodeNodes(pg.GetNodes())...)
-		elements = append(elements, c.decodeDenseNodes(pg.GetDense())...)
-		elements = append(elements, c.decodeWays(pg.GetWays())...)
-		elements = append(elements, c.decodeRelations(pg.GetRelations())...)
+		nodes, err := c.decodeNodes(pg.GetNodes())
+		if err != nil {
+			return nil, err
+		}
+
+		dense, err := c.decodeDenseNodes(pg.GetDense())
+		if err != nil {
+			return nil, err
+		}
+
+		ways, err := c.decodeWays(pg.GetWays())
+		if err != nil {
+			return nil, err
+		}
+
+		relations, err := c.decodeRelations(pg.GetRelations())
+		if err != nil {
+			return nil, err
+		}
+
+		elements = append(elements, nodes...)
+		elements = append(elements, dense...)
+		elements = append(elements, ways...)
+		elements = append(elements, relations...)
 	}
 
 	return elements, nil
 }
 
-func (c *blockContext) decodeNodes(nodes []*protobuf.Node) (elements []Object) {
-	elements = make([]Object, len(nodes))
+// lookupString returns the entry at index i of strings. It returns an error
+// that wraps errStringIndex if i is not an index of strings.
+func lookupString(strings []string, i int64) (string, error) {
+	if i < 0 || i >= int64(len(strings)) {
+		return "", fmt.Errorf("%w: %d", errStringIndex, i)
+	}
+
+	return strings[i], nil
+}
+
+func (c *blockContext) decodeNodes(nodes []*protobuf.Node) ([]Object, error) {
+	elements := make([]Object, len(nodes))
 
 	for i, node := range nodes {
+		tags, err := c.decodeTags(node.GetKeys(), node.GetVals())
+		if err != nil {
+			return nil, err
+		}
+
+		info, err := c.decodeInfo(node.GetInfo())
+		if err != nil {
+			return nil, err
+		}
+
 		elements[i] = &Node{
 			ID:   uint64(node.GetId()),
-			Tags: c.decodeTags(node.GetKeys(), node.GetVals()),
-			Info: c.decodeInfo(node.GetInfo()),
+			Tags: tags,
+			Info: info,
 			Lat:  toDegrees(c.latOffset, c.granularity, node.GetLat()),
 			Lon:  toDegrees(c.lonOffset, c.granularity, node.GetLon()),
 		}
 	}
 
-	return elements
+	return elements, nil
 }
 
-func (c *blockContext) decodeDenseNodes(nodes *protobuf.DenseNodes) []Object {
+func (c *blockContext) decodeDenseNodes(nodes *protobuf.DenseNodes) ([]Object, error) {
 	ids := nodes.GetId()
 	elements := make([]Object, len(ids))
 
@@ -72,19 +116,29 @@ func (c *blockContext) decodeDenseNodes(nodes *protobuf.DenseNodes) []Object {
 		lat = lats[i] + lat
 		lon = lons[i] + lon
 
+		tags, err := tic.decodeTags()
+		if err != nil {
+			return nil, err
+		}
+
+		info, err := dic.decodeInfo(i)
+		if err != nil {
+			return nil, err
+		}
+
 		elements[i] = &Node{
 			ID:   uint64(id),
-			Tags: tic.decodeTags(),
-			Info: dic.decodeInfo(i),
+			Tags: tags,
+			Info: info,
 			Lat:  toDegrees(c.latOffset, c.granularity, lat),
 			Lon:  toDegrees(c.lonOffset, c.granularity, lon),
 		}
 	}
 
-	return elements
+	return elements, nil
 }
 
-func (c *blockContext) decodeWays(nodes []*protobuf.Way) []Object {
+func (c *blockContext) decodeWays(nodes []*protobuf.Way) ([]Object, error) {
 	elements := make([]Object, len(nodes))
 
 	for i, node := range nodes {
@@ -98,33 +152,58 @@ func (c *blockContext) decodeWays(nodes []*protobuf.Way) []Object {
 			nodeIDs[j] = uint64(nodeID)
 		}
 
+		tags, err := c.decodeTags(node.GetKeys(), node.GetVals())
+		if err != nil {
+			return nil, err
+		}
+
+		info, err := c.decodeInfo(node.GetInfo())
+		if err != nil {
+			return nil, err
+		}
+
 		elements[i] = &Way{
 			ID:      uint64(node.GetId()),
-			Tags:    c.decodeTags(node.GetKeys(), node.GetVals()),
+			Tags:    tags,
 			NodeIDs: nodeIDs,
-			Info:    c.decodeInfo(node.GetInfo()),
+			Info:    info,
 		}
 	}
 
-	return elements
+	return elements, nil
 }
 
-func (c *blockContext) decodeRelations(nodes []*protobuf.Relation) []Object {
+func (c *blockContext) decodeRelations(nodes []*protobuf.Relation) ([]Object, error) {
 	elements := make([]Object, len(nodes))
 
 	for i, node := range nodes {
+		tags, err := c.decodeTags(node.GetKeys(), node.GetVals())
+		if err != nil {
+			return nil, err
+		}
+
+		info, err := c.decodeInfo(node.GetInfo())
+		if err != nil {
+			return nil, err
+		}
+
+		members, err := c.decodeMembers(node)
+		if err != nil {
+			return nil, err
+		}
+
 		elements[i] = &Relation{
 			ID:      uint64(node.GetId()),
-			Tags:    c.decodeTags(node.GetKeys(), node.GetVals()),
-			Info:    c.decodeInfo(node.GetInfo()),
-			Members: c.decodeMembers(node),
+			Tags:    tags,
+			Info:    info,
+			Members: members,
 		}
 	}
 
-	return elements
+	return elements, nil
 }
 
-func (c *blockContext) decodeMembers(node *protobuf.Relation) []Member {
+func (c *blockContext) decodeMembers(node *protobuf.Relation) ([]Member, error) {
 	memids := node.GetMemids()
 	memtypes := node.GetTypes()
 	memroles := node.GetRolesSid()
@@ -134,27 +213,43 @@ func (c *blockContext) decodeMembers(node *protobuf.Relation) []Member {
 
 	for i := range memids {
 		memid = memids[i] + memid
+
+		role, err := lookupString(c.strings, int64(memroles[i]))
+		if err != nil {
+			return nil, err
+		}
+
 		members[i] = Member{
 			ID:   uint64(memid),
 			Type: decodeMemberType(memtypes[i]),
-			Role: c.strings[memroles[i]],
+			Role: role,
 		}
 	}
 
-	return members
+	return members, nil
 }
 
-func (c *blockContext) decodeTags(keyIDs, valIDs []uint32) map[string]string {
+func (c *blockContext) decodeTags(keyIDs, valIDs []uint32) (map[string]string, error) {
 	tags := make(map[string]string, len(keyIDs))
 
 	for i, keyID := range keyIDs {
-		tags[c.strings[keyID]] = c.strings[valIDs[i]]
+		key, err := lookupString(c.strings, int64(keyID))
+		if err != nil {
+			return nil, err
+		}
+
+		val, err := lookupString(c.strings, int64(valIDs[i]))
+		if err != nil {
+			return nil, err
+		}
+
+		tags[key] = val
 	}
 
-	return tags
+	return tags, nil
 }
 
-func (c *blockContext) decodeInfo(info *protobuf.Info) *Info {
+func (c *blockContext) decodeInfo(info *protobuf.Info) (*Info, error) {
 	i := &Info{Visible: true}
 	if info != nil {
 		i.Version = info.GetVersion()
@@ -162,14 +257,19 @@ func (c *blockContext) decodeInfo(info *protobuf.Info) *Info {
 		i.Changeset = info.GetChangeset()
 		i.UID = info.GetUid()
 
-		i.User = c.strings[info.GetUserSid()]
+		user, err := lookupString(c.strings, int64(info.GetUserSid()))
+		if err != nil {
+			return nil, err
+		}
+
+		i.User = user
 
 		if info.Visible != nil {
 			i.Visible = info.GetVisible()
 		}
 	}
 
-	return i
+	return i, nil
 }
 
 type blockContext struct {
@@ -228,19 +328,24 @@ func (c *blockContext) newDenseInfoContext(di *protobuf.DenseInfo) *denseInfoCon
 	return dic
 }
 
-func (dic *denseInfoContext) decodeInfo(i int) *Info {
+func (dic *denseInfoContext) decodeInfo(i int) (*Info, error) {
 	dic.version = dic.versions[i] + dic.version
 	dic.uid = dic.uids[i] + dic.uid
 	dic.timestamp = dic.timestamps[i] + dic.timestamp
 	dic.changeset = dic.changesets[i] + dic.changeset
 	dic.userSid = dic.userSids[i] + dic.userSid
 
+	user, err := lookupString(dic.strings, int64(dic.userSid))
+	if err != nil {
+		return nil, err
+	}
+
 	info := &Info{
 		Version:   dic.version,
 		UID:       dic.uid,
 		Timestamp: toTimestamp(dic.dateGranularity, int32(dic.timestamp)),
 		Changeset: dic.changeset,
-		User:      dic.strings[dic.userSid],
+		User:      user,
 	}
 
 	if dic.visibilities == nil {
@@ -249,7 +354,7 @@ func (dic *denseInfoContext) decodeInfo(i int) *Info {
 		info.Visible = dic.visibilities[i]
 	}
 
-	return info
+	return info, nil
 }
 
 type tagsContext struct {
@@ -268,22 +373,32 @@ func (c *blockContext) newTagsContext(keyVals []int32) *tagsContext {
 	return tc
 }
 
-func (tic *tagsContext) decodeTags() map[string]string {
+func (tic *tagsContext) decodeTags() (map[string]string, error) {
 	if tic.keyVals == nil {
-		return map[string]string{}
+		return map[string]string{}, nil
 	}
 
 	tags := make(map[string]string)
 	i := tic.i
 
 	for tic.keyVals[i] > 0 {
-		tags[tic.strings[tic.keyVals[i]]] = tic.strings[tic.keyVals[i+1]]
+		key, err := lookupString(tic.strings, int64(tic.keyVals[i]))
+		if err != nil {
+			return nil, err
+		}
+
+		val, err := lookupString(tic.strings, int64(tic.keyVals[i+1]))
+		if err != nil {
+			return nil, err
+		}
+
+		tags[key] = val
 		i += 2
 	}
 
 	tic.i = i + 1
 
-	return tags
+	return tags, nil
 }
 
 // decodeMemberType converts protobuf enum Relation_MemberType to a ElementType.
