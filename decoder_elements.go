@@ -26,6 +26,10 @@ import (
 
 var errStringIndex = errors.New("string table index out of range")
 
+// errDenseInfoLength tells that an array of a DenseInfo has entries, but not
+// one entry for each dense node.
+var errDenseInfoLength = errors.New("dense info array length does not match node count")
+
 func parsePrimitiveBlock(buffer []byte) ([]Object, error) {
 	pb := &protobuf.PrimitiveBlock{}
 	if err := proto.Unmarshal(buffer, pb); err != nil {
@@ -106,7 +110,11 @@ func (c *blockContext) decodeDenseNodes(nodes *protobuf.DenseNodes) ([]Object, e
 	elements := make([]Object, len(ids))
 
 	tic := c.newTagsContext(nodes.GetKeysVals())
-	dic := c.newDenseInfoContext(nodes.GetDenseinfo())
+	dic, err := c.newDenseInfoContext(nodes.GetDenseinfo(), len(ids))
+	if err != nil {
+		return nil, err
+	}
+
 	lats := nodes.GetLat()
 	lons := nodes.GetLon()
 
@@ -291,6 +299,9 @@ func newBlockContext(pb *protobuf.PrimitiveBlock) *blockContext {
 }
 
 type denseInfoContext struct {
+	// absent is true if the dense nodes have no DenseInfo.
+	absent bool
+
 	version   int32
 	timestamp int64
 	changeset int64
@@ -307,8 +318,22 @@ type denseInfoContext struct {
 	visibilities    []bool
 }
 
-func (c *blockContext) newDenseInfoContext(di *protobuf.DenseInfo) *denseInfoContext {
+// newDenseInfoContext returns the context that decodes di for n dense nodes.
+// If di is nil, the context gives each node the Info that decodeInfo gives
+// for a node without info. newDenseInfoContext returns an error that wraps
+// errDenseInfoLength if an array of di has entries, but not n entries.
+func (c *blockContext) newDenseInfoContext(di *protobuf.DenseInfo, n int) (*denseInfoContext, error) {
+	for _, l := range []int{
+		len(di.GetVersion()), len(di.GetUid()), len(di.GetTimestamp()),
+		len(di.GetChangeset()), len(di.GetUserSid()), len(di.GetVisible()),
+	} {
+		if l != 0 && l != n {
+			return nil, fmt.Errorf("%w: %d entries for %d nodes", errDenseInfoLength, l, n)
+		}
+	}
+
 	dic := &denseInfoContext{
+		absent:          di == nil,
 		dateGranularity: c.dateGranularity,
 		strings:         c.strings,
 		versions:        di.GetVersion(),
@@ -325,15 +350,35 @@ func (c *blockContext) newDenseInfoContext(di *protobuf.DenseInfo) *denseInfoCon
 		dic.visibilities = visibilities
 	}
 
-	return dic
+	return dic, nil
 }
 
+// decodeInfo returns the Info of dense node i. If the DenseInfo array of a
+// field has no entries, the field keeps its default value.
 func (dic *denseInfoContext) decodeInfo(i int) (*Info, error) {
-	dic.version = dic.versions[i] + dic.version
-	dic.uid = dic.uids[i] + dic.uid
-	dic.timestamp = dic.timestamps[i] + dic.timestamp
-	dic.changeset = dic.changesets[i] + dic.changeset
-	dic.userSid = dic.userSids[i] + dic.userSid
+	if dic.absent {
+		return &Info{Visible: true}, nil
+	}
+
+	if len(dic.versions) != 0 {
+		dic.version = dic.versions[i] + dic.version
+	}
+
+	if len(dic.uids) != 0 {
+		dic.uid = dic.uids[i] + dic.uid
+	}
+
+	if len(dic.timestamps) != 0 {
+		dic.timestamp = dic.timestamps[i] + dic.timestamp
+	}
+
+	if len(dic.changesets) != 0 {
+		dic.changeset = dic.changesets[i] + dic.changeset
+	}
+
+	if len(dic.userSids) != 0 {
+		dic.userSid = dic.userSids[i] + dic.userSid
+	}
 
 	user, err := lookupString(dic.strings, int64(dic.userSid))
 	if err != nil {
@@ -346,6 +391,10 @@ func (dic *denseInfoContext) decodeInfo(i int) (*Info, error) {
 		Timestamp: toTimestamp(dic.dateGranularity, int32(dic.timestamp)),
 		Changeset: dic.changeset,
 		User:      user,
+	}
+
+	if len(dic.versions) == 0 {
+		info.Version = protobuf.Default_Info_Version
 	}
 
 	if dic.visibilities == nil {
