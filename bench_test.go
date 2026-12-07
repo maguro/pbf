@@ -39,10 +39,6 @@ func BenchmarkDecodeLondon(b *testing.B) {
 
 	var opts []DecoderOption
 
-	if pbs, err := strconv.Atoi(os.Getenv("PBF_PROTO_BUFFER_SIZE")); err == nil {
-		opts = append(opts, WithProtoBufferSize(pbs))
-	}
-
 	if ncpu, err := strconv.ParseUint(os.Getenv("PBF_NCPU"), 10, 16); err == nil && ncpu > 0 {
 		opts = append(opts, WithNCpus(uint16(ncpu)))
 	}

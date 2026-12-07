@@ -42,7 +42,6 @@ func init() { //nolint:gochecknoinits // Cobra adds a subcommand at package load
 	flags.VarP(cli.NewReaderValue(os.Stdin, &in, "<OSM source>"), "in", "i", "input OSM file")
 	flags.BoolP("extended", "e", false, "provide extended information (scans entire file)")
 	flags.BoolP("json", "j", false, "format information in JSON")
-	flags.Uint32P("buffer-length", "b", pbf.DefaultBufferSize, "buffer size for protobuf un-marshaling")
 	flags.Uint16P("cpu", "c", pbf.DefaultNCpu(), "number of CPUs to use for scanning")
 	flags.BoolP("silent", "s", false, "silence progress bar")
 }

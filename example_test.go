@@ -25,9 +25,7 @@ func Example() {
 
 	defer in.Close()
 
-	const size = 3 * 1024 * 1024
-
-	d, err := parser.NewDecoder(context.Background(), in, parser.WithProtoBufferSize(size), parser.WithNCpus(2))
+	d, err := parser.NewDecoder(context.Background(), in, parser.WithNCpus(2))
 	if err != nil {
 		panic(err.Error())
 	}

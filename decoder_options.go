@@ -8,11 +8,6 @@ import (
 	"runtime"
 )
 
-const (
-	// DefaultBufferSize is the default buffer size for protobuf un-marshaling.
-	DefaultBufferSize = 1024 * 1024
-)
-
 // DefaultNCpu provides the default number of CPUs.
 func DefaultNCpu() uint16 {
 	cpus := runtime.GOMAXPROCS(-1)
@@ -25,19 +20,11 @@ func DefaultNCpu() uint16 {
 
 // decoderOptions provides optional configuration parameters for Decoder construction.
 type decoderOptions struct {
-	protoBufferSize int    // buffer size for protobuf un-marshaling
-	nCPU            uint16 // the number of CPUs to use for background processing
+	nCPU uint16 // the number of CPUs to use for background processing
 }
 
 // DecoderOption configures how we set up the decoder.
 type DecoderOption func(*decoderOptions)
-
-// WithProtoBufferSize lets you set the buffer size for protobuf un-marshaling.
-func WithProtoBufferSize(s int) DecoderOption {
-	return func(o *decoderOptions) {
-		o.protoBufferSize = s
-	}
-}
 
 // WithNCpus lets you set the number of CPUs to use for background processing.
 func WithNCpus(n uint16) DecoderOption {
@@ -48,6 +35,5 @@ func WithNCpus(n uint16) DecoderOption {
 
 // defaultDecoderConfig provides a default configuration for decoders.
 var defaultDecoderConfig = decoderOptions{
-	protoBufferSize: DefaultBufferSize,
-	nCPU:            DefaultNCpu(),
+	nCPU: DefaultNCpu(),
 }
