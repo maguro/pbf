@@ -339,6 +339,95 @@ func TestParsePrimitiveBlockRejectsStringIndex(t *testing.T) {
 	}
 }
 
+func TestParsePrimitiveBlockDecodesDenseInfoArrays(t *testing.T) {
+	dense := func(denseInfo ...[]byte) []byte {
+		fields := [][]byte{
+			field(1, packedZigZag(1, 1)), // id
+			field(8, packedZigZag(0, 0)), // lat
+			field(9, packedZigZag(0, 0)), // lon
+		}
+		if denseInfo != nil {
+			fields = append(fields, field(5, message(denseInfo...))) // denseinfo
+		}
+
+		return field(2, message(fields...)) // dense
+	}
+
+	tests := []struct {
+		name     string
+		group    []byte
+		wantInfo []model.Info
+		wantErr  error
+	}{
+		{
+			name:  "no dense info",
+			group: dense(),
+		},
+		{
+			name: "version and timestamp only",
+			group: dense(
+				field(1, packedVarint(1, 1)), // version
+				field(2, packedZigZag(5, 1)), // timestamp
+			),
+			wantInfo: []model.Info{
+				{Version: 1, Timestamp: time.Unix(5, 0).UTC(), Visible: true},
+				{Version: 2, Timestamp: time.Unix(6, 0).UTC(), Visible: true},
+			},
+		},
+		{
+			name: "no version",
+			group: dense(
+				field(4, packedZigZag(7, 1)), // uid
+			),
+			wantInfo: []model.Info{
+				{Version: -1, UID: 7, Timestamp: time.Unix(0, 0).UTC(), Visible: true},
+				{Version: -1, UID: 8, Timestamp: time.Unix(0, 0).UTC(), Visible: true},
+			},
+		},
+		{
+			name: "short array",
+			group: dense(
+				field(1, packedVarint(1)), // version
+			),
+			wantErr: errDenseInfoLength,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			block := message(
+				field(1, field(1, nil)), // stringtable: one empty string
+				field(2, tc.group),      // primitivegroup
+			)
+
+			entities, err := parsePrimitiveBlock(block)
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+
+				return
+			}
+
+			require.NoError(t, err)
+			require.Len(t, entities, 2)
+
+			for i, e := range entities {
+				n, ok := e.(*model.Node)
+				require.True(t, ok)
+
+				info, ok := n.GetInfo()
+				if tc.wantInfo == nil {
+					assert.False(t, ok)
+
+					continue
+				}
+
+				require.True(t, ok)
+				assert.Equal(t, tc.wantInfo[i], info)
+			}
+		})
+	}
+}
+
 func message(fields ...[]byte) []byte {
 	var b []byte
 	for _, f := range fields {
