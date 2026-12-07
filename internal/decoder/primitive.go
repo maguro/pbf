@@ -19,6 +19,10 @@ import (
 // errStringIndex is the error for a string index outside the string table.
 var errStringIndex = errors.New("string table index out of range")
 
+// errDenseInfoLength tells that an array of a DenseInfo has entries, but not
+// one entry for each dense node.
+var errDenseInfoLength = errors.New("dense info array length does not match node count")
+
 // scratchPool holds idle scratch values.
 var scratchPool = sync.Pool{
 	New: func() any { return new(scratch) },
@@ -86,6 +90,9 @@ type scratch struct {
 	uids       []model.UID
 	userSids   []int32
 	visibles   []bool
+
+	// hasDenseInfo is true if the DenseNodes has a denseinfo field.
+	hasDenseInfo bool
 
 	// These buffers hold the fields of one node, way, or relation.
 	keys     []uint32
@@ -235,6 +242,7 @@ func (s *scratch) resetDense() {
 	s.uids = s.uids[:0]
 	s.userSids = s.userSids[:0]
 	s.visibles = s.visibles[:0]
+	s.hasDenseInfo = false
 }
 
 // appendDenseNodes appends the fields of a DenseNodes to the dense node fields
@@ -255,6 +263,7 @@ func (s *scratch) appendDenseNodes(b []byte) error {
 		case f.num == denseID && isVarints(f.typ):
 			s.ids, err = appendSint64s(s.ids, f)
 		case f.num == denseInfo && f.typ == protowire.BytesType:
+			s.hasDenseInfo = true
 			err = s.appendDenseInfo(f.bytes)
 		case f.num == denseLat && isVarints(f.typ):
 			s.lats, err = appendSint64s(s.lats, f)
@@ -540,7 +549,11 @@ func (c *blockContext) decodeDenseNodes(s *scratch, entities []model.Entity) ([]
 	entities = slices.Grow(entities, len(s.ids))
 
 	tic := c.newTagsContext(s.keysVals)
-	dic := c.newDenseInfoContext(s)
+
+	dic, err := c.newDenseInfoContext(s)
+	if err != nil {
+		return nil, err
+	}
 
 	var id, lat, lon int64
 	for i := range s.ids {
@@ -553,18 +566,21 @@ func (c *blockContext) decodeDenseNodes(s *scratch, entities []model.Entity) ([]
 			return nil, err
 		}
 
-		info, err := dic.decodeInfo(i)
-		if err != nil {
-			return nil, err
-		}
-
 		n := &model.Node{
 			ID:   model.ID(id),
 			Tags: tags,
 			Lat:  model.ToDegrees(c.latOffset, c.granularity, lat),
 			Lon:  model.ToDegrees(c.lonOffset, c.granularity, lon),
 		}
-		n.SetInfo(info)
+
+		if dic != nil {
+			info, err := dic.decodeInfo(i)
+			if err != nil {
+				return nil, err
+			}
+
+			n.SetInfo(info)
+		}
 
 		entities = append(entities, n)
 	}
@@ -781,7 +797,23 @@ func (c *blockContext) decodeInfo(src *info) (model.Info, error) {
 	return i, nil
 }
 
-func (c *blockContext) newDenseInfoContext(s *scratch) *denseInfoContext {
+// newDenseInfoContext returns nil if the dense nodes of s have no DenseInfo. It
+// returns an error that wraps errDenseInfoLength if an array of the DenseInfo
+// has entries, but not one entry for each dense node.
+func (c *blockContext) newDenseInfoContext(s *scratch) (*denseInfoContext, error) {
+	if !s.hasDenseInfo {
+		return nil, nil
+	}
+
+	n := len(s.ids)
+	for _, l := range []int{
+		len(s.versions), len(s.uids), len(s.timestamps), len(s.changesets), len(s.userSids), len(s.visibles),
+	} {
+		if l != 0 && l != n {
+			return nil, fmt.Errorf("%w: %d entries for %d nodes", errDenseInfoLength, l, n)
+		}
+	}
+
 	dic := &denseInfoContext{
 		dateGranularity: c.dateGranularity,
 		strings:         c.strings,
@@ -796,7 +828,7 @@ func (c *blockContext) newDenseInfoContext(s *scratch) *denseInfoContext {
 		dic.visibilities = s.visibles
 	}
 
-	return dic
+	return dic, nil
 }
 
 func (c *blockContext) newTagsContext(keyVals []int32) *tagsContext {
@@ -826,12 +858,28 @@ type denseInfoContext struct {
 	visibilities    []bool
 }
 
+// decodeInfo returns the Info of dense node i. If the DenseInfo array of a
+// field has no entries, the field keeps its default value.
 func (dic *denseInfoContext) decodeInfo(i int) (model.Info, error) {
-	dic.version += dic.versions[i]
-	dic.uid += dic.uids[i]
-	dic.timestamp += dic.timestamps[i]
-	dic.changeset += dic.changesets[i]
-	dic.userSid += dic.userSids[i]
+	if len(dic.versions) != 0 {
+		dic.version += dic.versions[i]
+	}
+
+	if len(dic.uids) != 0 {
+		dic.uid += dic.uids[i]
+	}
+
+	if len(dic.timestamps) != 0 {
+		dic.timestamp += dic.timestamps[i]
+	}
+
+	if len(dic.changesets) != 0 {
+		dic.changeset += dic.changesets[i]
+	}
+
+	if len(dic.userSids) != 0 {
+		dic.userSid += dic.userSids[i]
+	}
 
 	user, err := stringAt(dic.strings, dic.userSid)
 	if err != nil {
@@ -844,6 +892,10 @@ func (dic *denseInfoContext) decodeInfo(i int) (model.Info, error) {
 		Timestamp: toTimestamp(dic.dateGranularity, dic.timestamp),
 		Changeset: dic.changeset,
 		User:      user,
+	}
+
+	if len(dic.versions) == 0 {
+		info.Version = defaultVersion
 	}
 
 	if dic.visibilities == nil {

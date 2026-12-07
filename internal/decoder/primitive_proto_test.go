@@ -382,18 +382,32 @@ func protoDenseNodes(c *blockContext, nodes *pb.DenseNodes) ([]model.Entity, err
 		uids[i] = model.UID(uid)
 	}
 
-	dic := &denseInfoContext{
-		dateGranularity: c.dateGranularity,
-		strings:         c.strings,
-		versions:        di.GetVersion(),
-		uids:            uids,
-		timestamps:      di.GetTimestamp(),
-		changesets:      di.GetChangeset(),
-		userSids:        di.GetUserSid(),
-	}
+	var dic *denseInfoContext
 
-	if len(di.GetVisible()) != 0 {
-		dic.visibilities = di.GetVisible()
+	if di != nil {
+		n := len(nodes.GetId())
+		for _, l := range []int{
+			len(di.GetVersion()), len(uids), len(di.GetTimestamp()),
+			len(di.GetChangeset()), len(di.GetUserSid()), len(di.GetVisible()),
+		} {
+			if l != 0 && l != n {
+				return nil, errDenseInfoLength
+			}
+		}
+
+		dic = &denseInfoContext{
+			dateGranularity: c.dateGranularity,
+			strings:         c.strings,
+			versions:        di.GetVersion(),
+			uids:            uids,
+			timestamps:      di.GetTimestamp(),
+			changesets:      di.GetChangeset(),
+			userSids:        di.GetUserSid(),
+		}
+
+		if len(di.GetVisible()) != 0 {
+			dic.visibilities = di.GetVisible()
+		}
 	}
 
 	tic := c.newTagsContext(nodes.GetKeysVals())
@@ -413,18 +427,22 @@ func protoDenseNodes(c *blockContext, nodes *pb.DenseNodes) ([]model.Entity, err
 			return nil, err
 		}
 
-		info, err := dic.decodeInfo(i)
-		if err != nil {
-			return nil, err
-		}
-
 		n := &model.Node{
 			ID:   model.ID(id),
 			Tags: tags,
 			Lat:  model.ToDegrees(c.latOffset, c.granularity, lat),
 			Lon:  model.ToDegrees(c.lonOffset, c.granularity, lon),
 		}
-		n.SetInfo(info)
+
+		if dic != nil {
+			info, err := dic.decodeInfo(i)
+			if err != nil {
+				return nil, err
+			}
+
+			n.SetInfo(info)
+		}
+
 		entities = append(entities, n)
 	}
 
