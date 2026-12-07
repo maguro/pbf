@@ -15,6 +15,11 @@
 package pbf
 
 import (
+	"bytes"
+	"compress/zlib"
+	"context"
+	"io"
+	"os"
 	"testing"
 	"time"
 
@@ -109,7 +114,7 @@ func TestParsePrimitiveBlockDecodesDenseInfoArrays(t *testing.T) {
 		},
 		{
 			name:  "version and timestamp only",
-			group: dense(&protobuf.DenseInfo{Version: []int32{1, 1}, Timestamp: []int64{5, 1}}),
+			group: dense(&protobuf.DenseInfo{Version: []int32{1, 2}, Timestamp: []int64{5, 1}}),
 			wantInfo: []*Info{
 				{Version: 1, Timestamp: time.Unix(5, 0).UTC(), Visible: true},
 				{Version: 2, Timestamp: time.Unix(6, 0).UTC(), Visible: true},
@@ -155,4 +160,59 @@ func TestParsePrimitiveBlockDecodesDenseInfoArrays(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestParsePrimitiveBlockKeepsDenseVersions decodes a file that another tool
+// wrote. DenseInfo.version holds absolute values, and the other DenseInfo
+// arrays hold deltas.
+func TestParsePrimitiveBlockKeepsDenseVersions(t *testing.T) {
+	f, err := os.Open("testdata/greater-london.osm.pbf")
+	require.NoError(t, err)
+
+	defer f.Close()
+
+	var checked int
+
+	for b, err := range generate(context.Background(), f) {
+		require.NoError(t, err)
+
+		if b.header.GetType() != "OSMData" {
+			continue
+		}
+
+		zr, err := zlib.NewReader(bytes.NewReader(b.blob.GetZlibData()))
+		require.NoError(t, err)
+
+		buf, err := io.ReadAll(zr)
+		require.NoError(t, err)
+
+		var raw protobuf.PrimitiveBlock
+		require.NoError(t, proto.Unmarshal(buf, &raw))
+
+		var want []int32
+		for _, g := range raw.GetPrimitivegroup() {
+			require.Empty(t, g.GetNodes(), "the test compares dense nodes only")
+			want = append(want, g.GetDense().GetDenseinfo().GetVersion()...)
+		}
+
+		if len(want) == 0 {
+			continue
+		}
+
+		objects, err := parsePrimitiveBlock(buf)
+		require.NoError(t, err)
+
+		var got []int32
+		for _, o := range objects {
+			if n, ok := o.(*Node); ok {
+				got = append(got, n.Info.Version)
+			}
+		}
+
+		require.Equal(t, want, got)
+
+		checked++
+	}
+
+	require.NotZero(t, checked)
 }

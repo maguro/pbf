@@ -361,7 +361,7 @@ func (dic *denseInfoContext) decodeInfo(i int) (*Info, error) {
 	}
 
 	if len(dic.versions) != 0 {
-		dic.version = dic.versions[i] + dic.version
+		dic.version = dic.versions[i]
 	}
 
 	if len(dic.uids) != 0 {
