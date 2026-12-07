@@ -15,13 +15,17 @@
 package pbf
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"os"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/goleak"
 )
 
 func TestDecodeSample(t *testing.T) {
@@ -65,4 +69,34 @@ func publicDecodeOsmPbf(t *testing.T, file string, expectedEntries int) {
 	}
 
 	assert.Equal(t, expectedEntries, nEntries, "Incorrect number of elements")
+}
+
+// doneOnlyContext is a context type that the context package does not
+// know. For each child of a doneOnlyContext, context.WithCancel starts a
+// goroutine. The goroutine stops when the caller cancels the child.
+type doneOnlyContext struct {
+	done chan struct{}
+}
+
+func (c doneOnlyContext) Deadline() (time.Time, bool) { return time.Time{}, false }
+func (c doneOnlyContext) Done() <-chan struct{}       { return c.done }
+func (c doneOnlyContext) Value(any) any               { return nil }
+
+func (c doneOnlyContext) Err() error {
+	select {
+	case <-c.done:
+		return context.Canceled
+	default:
+		return nil
+	}
+}
+
+func TestNewDecoderFailureReleasesContext(t *testing.T) {
+	parent := doneOnlyContext{done: make(chan struct{})}
+	defer close(parent.done)
+
+	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+
+	_, err := NewDecoder(parent, bytes.NewReader(nil))
+	require.Error(t, err)
 }

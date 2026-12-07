@@ -98,11 +98,11 @@ func NewDecoder(ctx context.Context, rdr io.Reader, opts ...DecoderOption) (*Dec
 		opt(&cfg)
 	}
 
-	ctx, d.cancel = context.WithCancel(ctx)
-
 	if err := d.loadHeader(rdr); err != nil {
 		return nil, err
 	}
+
+	ctx, d.cancel = context.WithCancel(ctx)
 
 	blobs := rill.FromSeq2(generate(ctx, rdr))
 
