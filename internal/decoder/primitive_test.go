@@ -366,7 +366,7 @@ func TestParsePrimitiveBlockDecodesDenseInfoArrays(t *testing.T) {
 		{
 			name: "version and timestamp only",
 			group: dense(
-				field(1, packedVarint(1, 1)), // version
+				field(1, packedVarint(1, 2)), // version
 				field(2, packedZigZag(5, 1)), // timestamp
 			),
 			wantInfo: []model.Info{

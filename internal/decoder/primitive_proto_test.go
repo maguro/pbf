@@ -172,6 +172,48 @@ func TestParsePrimitiveBlockMatchesProtoOnEdgeCases(t *testing.T) {
 	}
 }
 
+// TestParsePrimitiveBlockKeepsDenseVersions decodes a file that another tool
+// wrote. DenseInfo.version holds absolute values, and the other DenseInfo
+// arrays hold deltas.
+func TestParsePrimitiveBlockKeepsDenseVersions(t *testing.T) {
+	blocks := readBlocks(t, "../../testdata/greater-london.osm.pbf")
+
+	var checked int
+
+	for _, block := range blocks {
+		var raw pb.PrimitiveBlock
+		require.NoError(t, proto.Unmarshal(block, &raw))
+
+		var want []int32
+		for _, g := range raw.GetPrimitivegroup() {
+			require.Empty(t, g.GetNodes(), "the test compares dense nodes only")
+			want = append(want, g.GetDense().GetDenseinfo().GetVersion()...)
+		}
+
+		if len(want) == 0 {
+			continue
+		}
+
+		entities, err := parsePrimitiveBlock(block)
+		require.NoError(t, err)
+
+		var got []int32
+		for _, e := range entities {
+			if n, ok := e.(*model.Node); ok {
+				if info, ok := n.GetInfo(); ok {
+					got = append(got, info.Version)
+				}
+			}
+		}
+
+		require.Equal(t, want, got)
+
+		checked++
+	}
+
+	require.NotZero(t, checked)
+}
+
 func FuzzParsePrimitiveBlock(f *testing.F) {
 	for _, path := range protoTestFiles {
 		for _, block := range readBlocks(f, path) {

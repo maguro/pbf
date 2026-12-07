@@ -99,6 +99,17 @@ func TestExtractDenseNodesOmitsVisible(t *testing.T) {
 	assert.Empty(t, dense.GetDenseinfo().GetVisible())
 }
 
+func TestExtractDenseNodesWritesAbsoluteVersions(t *testing.T) {
+	entities := []model.Entity{
+		modeltest.WithInfo(&model.Node{ID: 1}, model.Info{Version: 3, Visible: true}),
+		modeltest.WithInfo(&model.Node{ID: 2}, model.Info{Version: 2, Visible: true}),
+	}
+
+	dense := newBlockContext(entities).extractDenseNodes(entities)
+
+	assert.Equal(t, []int32{3, 2}, dense.GetDenseinfo().GetVersion())
+}
+
 func TestExtractPrimitiveBlockGroupsRunsInOrder(t *testing.T) {
 	t.Parallel()
 

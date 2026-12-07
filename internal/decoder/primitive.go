@@ -862,7 +862,7 @@ type denseInfoContext struct {
 // field has no entries, the field keeps its default value.
 func (dic *denseInfoContext) decodeInfo(i int) (model.Info, error) {
 	if len(dic.versions) != 0 {
-		dic.version += dic.versions[i]
+		dic.version = dic.versions[i]
 	}
 
 	if len(dic.uids) != 0 {
