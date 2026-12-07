@@ -185,7 +185,7 @@ func (bc *blockContext) extractDenseNodes(run []model.Entity) *pb.DenseNodes {
 
 	dn.Id = calcDeltas(ids)
 	dn.Denseinfo = &pb.DenseInfo{
-		Version:   calcDeltas(versions),
+		Version:   versions,
 		Timestamp: calcDeltas(ts),
 		Changeset: calcDeltas(cs),
 		Uid:       calcDeltas(uids),
