@@ -78,12 +78,8 @@ func newBlockContext(entities []model.Entity) *blockContext {
 	for _, e := range entities {
 		extractTagsAndInfo(strings, e)
 
-		switch v := e.(type) {
-		case *model.Relation:
-			extractMemberRoles(strings, v)
-		case *model.Node:
-			info, _ := v.GetInfo()
-			strings.Add(info.User)
+		if r, ok := e.(*model.Relation); ok {
+			extractMemberRoles(strings, r)
 		}
 	}
 
@@ -94,15 +90,14 @@ func newBlockContext(entities []model.Entity) *blockContext {
 }
 
 // extractPrimitiveBlock returns a block with one primitive group for each run
-// of entities of the same type. The groups keep the order of the entities.
+// of entities that sameGroup accepts. The groups keep the order of the
+// entities.
 func (bc *blockContext) extractPrimitiveBlock() *pb.PrimitiveBlock {
 	var groups []*pb.PrimitiveGroup
 
 	for start := 0; start < len(bc.entities); {
-		runType := entityType(bc.entities[start])
-
 		end := start + 1
-		for end < len(bc.entities) && entityType(bc.entities[end]) == runType {
+		for end < len(bc.entities) && sameGroup(bc.entities[start], bc.entities[end]) {
 			end++
 		}
 
@@ -124,8 +119,8 @@ func (bc *blockContext) extractPrimitiveBlock() *pb.PrimitiveBlock {
 	return b
 }
 
-// extractPrimitiveGroup returns a group that holds run. All entities in run
-// have the same type.
+// extractPrimitiveGroup returns a group that holds run. sameGroup accepts all
+// entities in run.
 func (bc *blockContext) extractPrimitiveGroup(run []model.Entity) *pb.PrimitiveGroup {
 	switch run[0].(type) {
 	case *model.Node:
@@ -139,8 +134,13 @@ func (bc *blockContext) extractPrimitiveGroup(run []model.Entity) *pb.PrimitiveG
 	}
 }
 
+// extractDenseNodes returns the nodes of run. All nodes in run have an Info, or
+// all nodes in run have no Info. If they have no Info, the result has no
+// DenseInfo.
 func (bc *blockContext) extractDenseNodes(run []model.Entity) *pb.DenseNodes {
 	dn := &pb.DenseNodes{}
+
+	_, hasInfo := run[0].GetInfo()
 
 	ids := make([]int64, 0)
 
@@ -168,12 +168,13 @@ func (bc *blockContext) extractDenseNodes(run []model.Entity) *pb.DenseNodes {
 		lats = append(lats, model.ToCoordinate(LatOffset, Granularity, lat))
 		lons = append(lons, model.ToCoordinate(LonOffset, Granularity, lon))
 
-		info, _ := n.GetInfo()
-		versions = append(versions, info.Version)
-		uids = append(uids, int32(info.UID))
-		ts = append(ts, fromTimestamp(DateGranularityMs, info.Timestamp))
-		cs = append(cs, info.Changeset)
-		usids = append(usids, bc.table.IndexOf(info.User))
+		if info, ok := n.GetInfo(); ok {
+			versions = append(versions, info.Version)
+			uids = append(uids, int32(info.UID))
+			ts = append(ts, fromTimestamp(DateGranularityMs, info.Timestamp))
+			cs = append(cs, info.Changeset)
+			usids = append(usids, bc.table.IndexOf(info.User))
+		}
 
 		kIDs, vIDs := calcTagIDs(n.Tags, bc.table)
 		for i, k := range kIDs {
@@ -184,13 +185,17 @@ func (bc *blockContext) extractDenseNodes(run []model.Entity) *pb.DenseNodes {
 	}
 
 	dn.Id = calcDeltas(ids)
-	dn.Denseinfo = &pb.DenseInfo{
-		Version:   versions,
-		Timestamp: calcDeltas(ts),
-		Changeset: calcDeltas(cs),
-		Uid:       calcDeltas(uids),
-		UserSid:   calcDeltas(usids),
+
+	if hasInfo {
+		dn.Denseinfo = &pb.DenseInfo{
+			Version:   versions,
+			Timestamp: calcDeltas(ts),
+			Changeset: calcDeltas(cs),
+			Uid:       calcDeltas(uids),
+			UserSid:   calcDeltas(usids),
+		}
 	}
+
 	dn.Lat = calcDeltas(lats)
 	dn.Lon = calcDeltas(lons)
 	dn.KeysVals = keyValIDs
@@ -211,14 +216,16 @@ func (bc *blockContext) extractWays(run []model.Entity) []*pb.Way {
 		}
 
 		keyIDs, valIDs := calcTagIDs(w.Tags, bc.table)
-		wInfo, _ := w.GetInfo()
 
 		way := &pb.Way{
 			Id:   proto.Int64(int64(w.ID)),
 			Keys: keyIDs,
 			Vals: valIDs,
-			Info: toInfoPb(wInfo, bc.table),
 			Refs: calcDeltas(refs),
+		}
+
+		if info, ok := w.GetInfo(); ok {
+			way.Info = toInfoPb(info, bc.table)
 		}
 
 		ways = append(ways, way)
@@ -234,7 +241,6 @@ func (bc *blockContext) extractRelations(run []model.Entity) []*pb.Relation {
 		r := e.(*model.Relation) //nolint:forcetypeassert // All entities in run are relations.
 
 		keyIDs, valIDs := calcTagIDs(r.Tags, bc.table)
-		rInfo, _ := r.GetInfo()
 		memids := make([]int64, len(r.Members))
 		roleids := make([]int32, len(r.Members))
 		types := make([]pb.Relation_MemberType, len(r.Members))
@@ -249,10 +255,13 @@ func (bc *blockContext) extractRelations(run []model.Entity) []*pb.Relation {
 			Id:       proto.Int64(int64(r.ID)),
 			Keys:     keyIDs,
 			Vals:     valIDs,
-			Info:     toInfoPb(rInfo, bc.table),
 			RolesSid: roleids,
 			Memids:   calcDeltas(memids),
 			Types:    types,
+		}
+
+		if info, ok := r.GetInfo(); ok {
+			relation.Info = toInfoPb(info, bc.table)
 		}
 
 		relations = append(relations, relation)
@@ -287,6 +296,25 @@ func entityType(e model.Entity) model.EntityType {
 	default:
 		return model.NODE
 	}
+}
+
+// sameGroup reports whether one primitive group can hold a and b. The entities
+// must have the same type. A DenseInfo applies to all nodes of its group, so two
+// nodes must also both have an Info or both have no Info.
+func sameGroup(a, b model.Entity) bool {
+	aType := entityType(a)
+	if aType != entityType(b) {
+		return false
+	}
+
+	if aType != model.NODE {
+		return true
+	}
+
+	_, aHasInfo := a.GetInfo()
+	_, bHasInfo := b.GetInfo()
+
+	return aHasInfo == bHasInfo
 }
 
 // calcDeltas calculates the delta-encoding of the values.
