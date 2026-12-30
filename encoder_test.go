@@ -371,6 +371,67 @@ func TestRoundTripWithEachCompression(t *testing.T) {
 	}
 }
 
+func TestRoundTripKeepsAbsentInfo(t *testing.T) {
+	t.Parallel()
+
+	info := model.Info{
+		Version:   2,
+		UID:       7,
+		Timestamp: time.Unix(1_700_000_000, 0).UTC(),
+		Changeset: 9,
+		User:      "carol",
+		Visible:   true,
+	}
+
+	tests := []struct {
+		name string
+		want []model.Entity
+	}{
+		{
+			name: "node",
+			want: []model.Entity{&model.Node{ID: 1}},
+		},
+		{
+			name: "way",
+			want: []model.Entity{&model.Way{ID: 10, NodeIDs: []model.ID{1, 2}}},
+		},
+		{
+			name: "relation",
+			want: []model.Entity{&model.Relation{
+				ID:      20,
+				Members: []model.Member{{ID: 10, Type: model.WAY, Role: "forward"}},
+			}},
+		},
+		{
+			name: "nodes with and without info",
+			want: []model.Entity{
+				&model.Node{ID: 1},
+				modeltest.WithInfo(&model.Node{ID: 2}, info),
+				modeltest.WithInfo(&model.Node{ID: 3}, info),
+				&model.Node{ID: 4, Tags: model.Tags{{Key: "name", Value: "a"}}},
+				&model.Node{ID: 5},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var encoded bytes.Buffer
+
+			enc, err := NewEncoder(&encoded)
+			require.NoError(t, err)
+
+			require.NoError(t, enc.EncodeBatch(tt.want))
+			enc.Close()
+
+			got := decodeAll(t, encoded.Bytes())
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
 func TestRoundTripPreservesHeaderOptions(t *testing.T) {
 	t.Parallel()
 

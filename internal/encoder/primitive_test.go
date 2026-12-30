@@ -140,3 +140,60 @@ func TestExtractPrimitiveBlockGroupsRunsInOrder(t *testing.T) {
 
 	assert.Equal(t, []int64{5}, groups[3].GetDense().GetId())
 }
+
+// TestExtractPrimitiveBlockGroupsNodesByInfo checks that a group holds nodes
+// that all have an Info, or nodes that all have no Info. Only a group of nodes
+// that have an Info has a DenseInfo.
+func TestExtractPrimitiveBlockGroupsNodesByInfo(t *testing.T) {
+	t.Parallel()
+
+	entities := []model.Entity{
+		&model.Node{ID: 1},
+		&model.Node{ID: 2},
+		modeltest.WithInfo(&model.Node{ID: 3}, model.Info{Version: 4, Visible: true}),
+		&model.Node{ID: 5},
+	}
+
+	groups := newBlockContext(entities).extractPrimitiveBlock().GetPrimitivegroup()
+
+	require.Len(t, groups, 3)
+
+	assert.Equal(t, []int64{1, 1}, groups[0].GetDense().GetId())
+	assert.Nil(t, groups[0].GetDense().GetDenseinfo())
+
+	assert.Equal(t, []int64{3}, groups[1].GetDense().GetId())
+	assert.Equal(t, []int32{4}, groups[1].GetDense().GetDenseinfo().GetVersion())
+
+	assert.Equal(t, []int64{5}, groups[2].GetDense().GetId())
+	assert.Nil(t, groups[2].GetDense().GetDenseinfo())
+}
+
+// TestExtractPrimitiveBlockKeepsRunsOfWaysAndRelations checks that an absent
+// Info does not start a new group of ways or relations. Each way and each
+// relation has its own info field.
+func TestExtractPrimitiveBlockKeepsRunsOfWaysAndRelations(t *testing.T) {
+	t.Parallel()
+
+	info := model.Info{Version: 4, Visible: true}
+
+	entities := []model.Entity{
+		&model.Way{ID: 10},
+		modeltest.WithInfo(&model.Way{ID: 11}, info),
+		&model.Relation{ID: 20},
+		modeltest.WithInfo(&model.Relation{ID: 21}, info),
+	}
+
+	groups := newBlockContext(entities).extractPrimitiveBlock().GetPrimitivegroup()
+
+	require.Len(t, groups, 2)
+
+	ways := groups[0].GetWays()
+	require.Len(t, ways, 2)
+	assert.Nil(t, ways[0].GetInfo())
+	assert.Equal(t, int32(4), ways[1].GetInfo().GetVersion())
+
+	relations := groups[1].GetRelations()
+	require.Len(t, relations, 2)
+	assert.Nil(t, relations[0].GetInfo())
+	assert.Equal(t, int32(4), relations[1].GetInfo().GetVersion())
+}
