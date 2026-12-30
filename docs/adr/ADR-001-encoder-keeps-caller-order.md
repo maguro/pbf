@@ -94,6 +94,10 @@ When the entity type changes, the encoder starts a new primitive group in the
 same block. A change of the entity type does not close the block. The encoder
 closes a block when the block holds the maximum number of entities.
 
+The encoder also starts a new primitive group in the same block where a node
+with an `Info` and a node without an `Info` meet. A `DenseInfo` applies to all
+nodes of its group. Thus one group cannot hold the two kinds of node.
+
 The encoder does not sort the entities. The encoder does not add
 `Sort.Type_then_ID` to the header. A caller that gives sorted entities can add
 that feature with `WithOptionalFeatures`.
@@ -136,6 +140,9 @@ header, and a string table at each type change.
 - The block layout is different from the layout that libosmium writes. A
   reader that expects one type in each block cannot read some files that pbf
   writes. No reader in the Context section has this limit.
+- Input that often changes between nodes with an `Info` and nodes without an
+  `Info` gives more groups. Each group starts its delta encoding again. Thus
+  the file can be larger than a file with the same nodes in fewer groups.
 - The encoder does not check a `Sort.Type_then_ID` that the caller adds. A
   caller can declare an order that the file does not have.
 
