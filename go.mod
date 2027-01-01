@@ -3,15 +3,15 @@ module m4o.io/pbf/v2
 go 1.26.0
 
 require (
-	github.com/destel/rill v0.9.0
+	github.com/destel/rill v0.9.1
 	github.com/dustin/go-humanize v1.1.0
 	github.com/golang/geo v0.0.0-20230421003525-6adc56603217
-	github.com/klauspost/compress v1.20.5
+	github.com/klauspost/compress v1.21.0
 	github.com/pierrec/lz4 v2.6.1+incompatible
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.1.0
 	github.com/stretchr/testify v1.12.1
-	github.com/ulikunitz/xz v0.5.17
+	github.com/ulikunitz/xz v0.5.18
 	go.uber.org/goleak v1.3.0
 	golang.org/x/exp v0.0.0-20250106191152-7588d65b2ba8
 	google.golang.org/protobuf v1.36.12
